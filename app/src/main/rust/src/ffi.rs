@@ -194,6 +194,18 @@ pub unsafe extern "C" fn mhx_engine_reset(handle: EngineHandle) {
     (*(handle as *mut Engine)).reset();
 }
 
+/// Reset analysis state after skipped PCM without clearing queued events.
+///
+/// # Safety
+/// `handle` must come from [mhx_engine_create].
+#[no_mangle]
+pub unsafe extern "C" fn mhx_engine_discontinuity(handle: EngineHandle) {
+    if handle.is_null() {
+        return;
+    }
+    (*(handle as *mut Engine)).discontinuity();
+}
+
 /// Pop one onset frame into `out` (4 floats: kick, snare, vocal, body).
 ///
 /// Returns 1 when a frame was written, 0 when the queue was empty.
@@ -338,7 +350,7 @@ pub unsafe extern "C" fn mhx_engine_stats(handle: EngineHandle, out: *mut u64) -
 /// corrupting memory through a stale struct layout.
 #[no_mangle]
 pub extern "C" fn mhx_abi_version() -> u32 {
-    2
+    3
 }
 
 /// Report whether the input pointer was null, used by a self-test in C++.
@@ -453,7 +465,7 @@ mod tests {
 
     #[test]
     fn abi_version_and_self_test() {
-        assert_eq!(mhx_abi_version(), 2);
+        assert_eq!(mhx_abi_version(), 3);
         assert_eq!(mhx_self_test(), 0);
     }
 }

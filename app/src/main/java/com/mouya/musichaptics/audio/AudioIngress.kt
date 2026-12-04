@@ -18,15 +18,14 @@ class AudioIngress(
 ) {
     companion object {
         private const val TAG = "MusicHapticsX-Ingress"
-        // A single AudioTrack.write call can carry far more than a few hundred
-        // frames. Its return value is API-dependent (FloatArray/ShortArray
-        // return samples; byte-oriented overloads return bytes), so never infer
-        // frame count from the raw return value without its overload metadata.
-        // The queue is sized to retain a large write while the DSP worker drains
-        // it, rather than silently truncating the tail:
-        //   4096 frames/batch * 64 slots = 262144 frames (~5.4s @ 48kHz)
-        private const val MAX_BATCH_FRAMES = 4096
+        // Keep DSP work units short. A 1024-frame batch is about 21 ms at
+        // 48 kHz; 64 slots retain about 1.36 s of pre-buffered audio. Timestamped
+        // batches are kept until their whole interval is irrecoverably late.
+        private const val MAX_BATCH_FRAMES = 1024
+        private const val MAX_BATCH_DURATION_NS = 22_000_000L
         private const val QUEUE_CAPACITY = 64
+        private const val MAX_UNKNOWN_PENDING_BATCHES = 4
+        private const val MAX_STALE_LATENESS_NS = 150_000_000L
         private const val TELEMETRY_SIZE = 32
     }
 
@@ -42,6 +41,8 @@ class AudioIngress(
         val telemetry = FloatArray(TELEMETRY_SIZE)
         val readySequence = AtomicLong(0L)
         var frames = 0
+        // Written by the producer before readySequence publishes this slot.
+        var discontinuityBefore = false
         @Volatile var sampleRateHz: Int = 48000
         /** When frame 0 of this batch becomes audible (CLOCK_MONOTONIC ns), 0 = unknown. */
         @Volatile var audibleNs: Long = 0L
@@ -50,11 +51,18 @@ class AudioIngress(
     private val slots = Array(QUEUE_CAPACITY) { Slot() }
     private val writeSequence = AtomicLong(0L)
     private val readSequence = AtomicLong(0L)
+    private val reservationLock = Any()
+    // Guarded by reservationLock; set after an overflow and attached to the
+    // first subsequently accepted sequence, not to older queued audio.
+    private var producerGapPending = false
     private val wakeSignal = Semaphore(0)
     private val running = AtomicBoolean(true)
+    private val analysisDiscontinuityPending = AtomicBoolean(false)
     private val worker = Thread(::runWorker, "MusicHapticsX-DSP")
 
     private val droppedFrameCount = AtomicLong(0L)
+    private val staleDroppedFrameCount = AtomicLong(0L)
+    private val overflowDroppedFrameCount = AtomicLong(0L)
 
     /** Frames actually handed to the native DSP. Compared against the frames
      *  accepted in [reserveSequence] to detect a stalled worker. */
@@ -62,6 +70,12 @@ class AudioIngress(
     private val acceptedFrameCount = AtomicLong(0L)
 
     fun droppedFrames(): Long = droppedFrameCount.get()
+
+    /** Accepted frames discarded because they were already too old to be useful. */
+    fun staleDroppedFrames(): Long = staleDroppedFrameCount.get()
+
+    /** New frames rejected because every queue slot was reserved. */
+    fun overflowDroppedFrames(): Long = overflowDroppedFrameCount.get()
 
     fun acceptedFrames(): Long = acceptedFrameCount.get()
 
@@ -90,7 +104,7 @@ class AudioIngress(
 
         var frameOffset = 0
         while (frameOffset < frames) {
-            val batch = min(MAX_BATCH_FRAMES, frames - frameOffset)
+            val batch = min(batchFrameLimit(sampleRateHz), frames - frameOffset)
             val sequence = reserveSequence(batch)
             if (sequence < 0L) break
             val slot = slots[(sequence.toInt() and (QUEUE_CAPACITY - 1))]
@@ -137,7 +151,7 @@ class AudioIngress(
 
         var frameOffset = 0
         while (frameOffset < frames) {
-            val batch = min(MAX_BATCH_FRAMES, frames - frameOffset)
+            val batch = min(batchFrameLimit(sampleRateHz), frames - frameOffset)
             val sequence = reserveSequence(batch)
             if (sequence < 0L) break
             val slot = slots[(sequence.toInt() and (QUEUE_CAPACITY - 1))]
@@ -190,7 +204,7 @@ class AudioIngress(
 
         var frameOffset = 0
         while (frameOffset < frames) {
-            val batch = min(MAX_BATCH_FRAMES, frames - frameOffset)
+            val batch = min(batchFrameLimit(sampleRateHz), frames - frameOffset)
             val sequence = reserveSequence(batch)
             if (sequence < 0L) break
             val slot = slots[(sequence.toInt() and (QUEUE_CAPACITY - 1))]
@@ -235,7 +249,7 @@ class AudioIngress(
 
         var frameOffset = 0
         while (frameOffset < frames) {
-            val batch = min(MAX_BATCH_FRAMES, frames - frameOffset)
+            val batch = min(batchFrameLimit(sampleRateHz), frames - frameOffset)
             val sequence = reserveSequence(batch)
             if (sequence < 0L) break
             val slot = slots[(sequence.toInt() and (QUEUE_CAPACITY - 1))]
@@ -320,26 +334,45 @@ class AudioIngress(
         runCatching { worker.join(250L) }
     }
 
-    private fun reserveSequence(batchFrames: Int): Long {
-        while (running.get()) {
-            val read = readSequence.get()
-            val write = writeSequence.get()
-            if (write - read >= QUEUE_CAPACITY) {
-                droppedFrameCount.addAndGet(batchFrames.toLong())
-                return -1L
-            }
-            if (writeSequence.compareAndSet(write, write + 1L)) {
-                acceptedFrameCount.addAndGet(batchFrames.toLong())
-                return write
-            }
+    private fun reserveSequence(batchFrames: Int): Long = synchronized(reservationLock) {
+        if (!running.get()) return@synchronized -1L
+
+        val read = readSequence.get()
+        val write = writeSequence.get()
+        if (write - read >= QUEUE_CAPACITY) {
+            overflowDroppedFrameCount.addAndGet(batchFrames.toLong())
+            droppedFrameCount.addAndGet(batchFrames.toLong())
+            producerGapPending = true
+            // Wake the consumer so it can discard stale backlog and make room
+            // for the next AudioTrack callback.
+            wakeSignal.release()
+            return@synchronized -1L
         }
-        return -1L
+
+        if (!writeSequence.compareAndSet(write, write + 1L)) {
+            // The consumer only advances readSequence; another producer cannot
+            // race this reservation because the short critical section is held.
+            return@synchronized -1L
+        }
+        val slot = slots[(write.toInt() and (QUEUE_CAPACITY - 1))]
+        slot.discontinuityBefore = producerGapPending
+        producerGapPending = false
+        acceptedFrameCount.addAndGet(batchFrames.toLong())
+        write
+    }
+
+    /** Keep ingress work units under roughly 22 ms at every supported source rate. */
+    private fun batchFrameLimit(sampleRateHz: Int): Int {
+        val safeRate = sampleRateHz.coerceIn(8000, 384000)
+        val durationBound = (safeRate.toLong() * MAX_BATCH_DURATION_NS / 1_000_000_000L).toInt()
+        return min(MAX_BATCH_FRAMES, durationBound.coerceAtLeast(1))
     }
 
     /** A write is split into batches; each starts later in the stream by its frame offset. */
     private fun batchAudibleNs(writeAudibleNs: Long, frameOffset: Int, sampleRateHz: Int): Long {
         if (writeAudibleNs <= 0L || sampleRateHz <= 0) return 0L
-        return writeAudibleNs + frameOffset.toLong() * 1_000_000_000L / sampleRateHz
+        val safeRate = sampleRateHz.coerceIn(8000, 384000)
+        return writeAudibleNs + frameOffset.toLong() * 1_000_000_000L / safeRate
     }
 
     private fun publish(
@@ -352,16 +385,65 @@ class AudioIngress(
         wakeSignal.release()
     }
 
+    /**
+     * Discard only fully published oldest batches that cannot produce useful
+     * timed haptics anymore. Audio with a known audible timestamp may be queued
+     * ahead of playback and must not be discarded just because it is future
+     * audio. Unknown-timestamp input uses a short queue-depth budget instead.
+     * The worker is the single consumer, so producers may reuse released slots.
+     */
+    private fun discardStaleBacklog(): Boolean {
+        val read = readSequence.get()
+        val write = writeSequence.get()
+        if (write <= read) return false
+
+        val nowNs = System.nanoTime()
+        var cursor = read
+        var discardedFrames = 0L
+        while (cursor < write) {
+            val slot = slots[(cursor.toInt() and (QUEUE_CAPACITY - 1))]
+            if (slot.readySequence.get() != cursor + 1L) break
+
+            val expired = if (slot.audibleNs > 0L && slot.sampleRateHz > 0) {
+                val endNs = slot.audibleNs +
+                    slot.frames.toLong() * 1_000_000_000L / slot.sampleRateHz
+                endNs < nowNs - MAX_STALE_LATENESS_NS
+            } else {
+                write - cursor > MAX_UNKNOWN_PENDING_BATCHES
+            }
+            if (!expired) break
+
+            discardedFrames += slot.frames.toLong()
+            cursor++
+        }
+        if (cursor == read) return false
+
+        if (readSequence.compareAndSet(read, cursor)) {
+            staleDroppedFrameCount.addAndGet(discardedFrames)
+            droppedFrameCount.addAndGet(discardedFrames)
+            analysisDiscontinuityPending.set(true)
+            return true
+        }
+        return false
+    }
+
     private fun runWorker() {
         while (running.get() || readSequence.get() < writeSequence.get()) {
             var didWork = false
             while (true) {
+                if (discardStaleBacklog()) {
+                    didWork = true
+                    continue
+                }
                 val sequence = readSequence.get()
                 if (sequence >= writeSequence.get()) break
                 val slot = slots[(sequence.toInt() and (QUEUE_CAPACITY - 1))]
                 if (slot.readySequence.get() != sequence + 1L) break
 
                 try {
+                    if (analysisDiscontinuityPending.getAndSet(false) || slot.discontinuityBefore) {
+                        nativeBridge.notifyAudioDiscontinuity()
+                    }
                     nativeBridge.processAudioDirect(
                         slot.pcm, slot.frames, slot.telemetry, slot.sampleRateHz, slot.audibleNs
                     )

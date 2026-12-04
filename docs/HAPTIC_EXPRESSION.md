@@ -1,4 +1,4 @@
-# Haptic Expression (6.4.1)
+# Haptic Expression (6.4.2)
 
 How a hit is made to feel light, medium or heavy, on every kind of device rather than
 on one phone.

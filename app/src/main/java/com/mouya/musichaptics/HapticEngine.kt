@@ -1016,7 +1016,6 @@ class HapticEngine(
         val actuator = deviceProfile.actuator
         hapticSynthesizer.updateParameters(
             HapticSynthesizer.SynthConfig(
-                synthesisRateHz = runCatching { prefs.getInt("synth_rate_hz", HapticSynthesizer.SYNTHESIS_RATE_HZ) }.getOrDefault(HapticSynthesizer.SYNTHESIS_RATE_HZ),
                 lraF0 = runCatching { prefs.getFloat("synth_lra_f0", actuator.resonanceFreq) }.getOrDefault(actuator.resonanceFreq),
                 lraQ = runCatching { prefs.getFloat("synth_lra_q", actuator.qFactor) }.getOrDefault(actuator.qFactor),
                 attackTauImpact = runCatching { prefs.getFloat("synth_attack_impact", HapticSynthesizer.ATTACK_TAU_IMPACT) }.getOrDefault(HapticSynthesizer.ATTACK_TAU_IMPACT),
@@ -1185,7 +1184,9 @@ class HapticEngine(
             val accepted = audioIngress.acceptedFrames()
             val processed = audioIngress.processedFrames()
             val dropped = audioIngress.droppedFrames()
-            val msg = "[DSP-TELEM] subRms=%.5f midRms=%.5f texRms=%.5f | onset: KICK=%.4f SNARE=%.4f VOCAL=%.4f BODY=%.4f | frames=$framesRead accepted=$accepted processed=$processed dropped=$dropped"
+            val staleDropped = audioIngress.staleDroppedFrames()
+            val overflowDropped = audioIngress.overflowDroppedFrames()
+            val msg = "[DSP-TELEM] subRms=%.5f midRms=%.5f texRms=%.5f | onset: KICK=%.4f SNARE=%.4f VOCAL=%.4f BODY=%.4f | frames=$framesRead accepted=$accepted processed=$processed dropped=$dropped stale=$staleDropped overflow=$overflowDropped"
                 .format(telemetry[0], telemetry[1], telemetry[2],
                         telemetryData.kickOnset, telemetryData.snareOnset,
                         telemetryData.vocalOnset, telemetryData.bodyOnset)

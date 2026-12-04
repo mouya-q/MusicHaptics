@@ -182,7 +182,7 @@ The current source contains named profiles for Xiaomi, Redmi, OnePlus, OPPO, Len
 
 ### Requirements
 
-- Android 8.0+ / API 28+
+- Android 9.0+ / API 28+
 - ARM64 Android device
 - Root
 - LSPosed or another compatible Xposed API 82+ framework

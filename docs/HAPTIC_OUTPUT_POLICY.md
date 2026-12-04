@@ -1,4 +1,4 @@
-# Haptic Output Policy (6.4.1)
+# Haptic Output Policy (6.4.2)
 
 ## Processing contract
 

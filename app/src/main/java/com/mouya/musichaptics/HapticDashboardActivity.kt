@@ -50,12 +50,21 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.progressBarRangeInfo
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.setProgress
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.sp
@@ -74,6 +83,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import com.kyant.backdrop.drawBackdrop
 import com.kyant.backdrop.backdrops.LayerBackdrop
@@ -341,6 +351,10 @@ fun IOSSettingSliderRow(
     val hapticEngine = remember { HapticFeedbackEngine.create(context) }
     val thumbScale = remember { Animatable(1f) }
     val coroutineScope = rememberCoroutineScope()
+    val normalizeValue: (Float) -> Float = { requested ->
+        val bounded = requested.coerceIn(range)
+        if (unit == "ms") bounded.roundToInt().toFloat() else bounded
+    }
 
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
@@ -354,9 +368,19 @@ fun IOSSettingSliderRow(
         BoxWithConstraints(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(36.dp)
+                .height(48.dp)
+                .semantics {
+                    contentDescription = label
+                    stateDescription = if (unit == "ms") "${value.roundToInt()} $unit" else "${String.format(Locale.ROOT, "%.1f", value)} $unit"
+                    role = Role.Slider
+                    progressBarRangeInfo = ProgressBarRangeInfo(value.coerceIn(range), range)
+                    setProgress { requested ->
+                        onValueChange(normalizeValue(requested))
+                        true
+                    }
+                }
                 .pointerInput(range) {
-                    val widthPx = size.width.toFloat()
+                    val widthPx = size.width.coerceAtLeast(1).toFloat()
                     fun xToValue(x: Float): Float {
                         val progress = (x / widthPx).coerceIn(0f, 1f)
                         val raw = range.start + progress * (range.endInclusive - range.start)
@@ -385,10 +409,10 @@ fun IOSSettingSliderRow(
                 .pointerInput(range) {
                     detectTapGestures(
                         onTap = { offset ->
-                            val widthPx = size.width.toFloat()
+                            val widthPx = size.width.coerceAtLeast(1).toFloat()
                             val progress = (offset.x / widthPx).coerceIn(0f, 1f)
                             val v = range.start + progress * (range.endInclusive - range.start)
-                            onValueChange(v)
+                            onValueChange(normalizeValue(v))
                             hapticEngine.perform(HapticFeedbackEngine.HapticStyle.LIGHT_TICK)
                         }
                     )
@@ -472,10 +496,8 @@ class HapticDashboardActivity : ComponentActivity() {
         WindowCompat.setDecorFitsSystemWindows(window, false)
         window.statusBarColor = android.graphics.Color.TRANSPARENT
         window.navigationBarColor = android.graphics.Color.TRANSPARENT
-        WindowInsetsControllerCompat(window, window.decorView).apply {
-            isAppearanceLightStatusBars = true
-            isAppearanceLightNavigationBars = true
-        }
+        // Appearance flags are set from the active Compose theme below so the
+        // transparent system bars remain legible in both light and dark mode.
 
         val logFilter = IntentFilter(LogBroadcaster.ACTION_LOG)
         if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU)
@@ -488,7 +510,16 @@ class HapticDashboardActivity : ComponentActivity() {
         runCatching { HapticForegroundService.start(this) }
             .onFailure { Log.w("HapticDashboard", "Keepalive start failed", it) }
 
-        setContent { MaterialTheme { ReducedMotionProvider { HapticDashboard() } } }
+        setContent {
+            val darkTheme = isSystemInDarkTheme()
+            SideEffect {
+                WindowInsetsControllerCompat(window, window.decorView).apply {
+                    isAppearanceLightStatusBars = !darkTheme
+                    isAppearanceLightNavigationBars = !darkTheme
+                }
+            }
+            MaterialTheme { ReducedMotionProvider { HapticDashboard() } }
+        }
     }
 
     override fun onDestroy() {
@@ -552,7 +583,6 @@ fun HapticDashboard() {
 
     var synthLraF0 by remember { mutableStateOf(prefs.getFloat("synth_lra_f0", HapticSynthesizer.LRA_F0)) }
     var synthLraQ by remember { mutableStateOf(prefs.getFloat("synth_lra_q", HapticSynthesizer.LRA_Q)) }
-    var synthRateHz by remember { mutableStateOf(prefs.getInt("synth_rate_hz", HapticSynthesizer.SYNTHESIS_RATE_HZ)) }
     var synthAttackImpact by remember { mutableStateOf(prefs.getFloat("synth_attack_impact", HapticSynthesizer.ATTACK_TAU_IMPACT)) }
     var synthDecayImpact by remember { mutableStateOf(prefs.getFloat("synth_decay_impact", HapticSynthesizer.DECAY_TAU_IMPACT)) }
     var synthAttackContinuous by remember { mutableStateOf(prefs.getFloat("synth_attack_continuous", HapticSynthesizer.ATTACK_TAU_CONTINUOUS)) }
@@ -583,10 +613,15 @@ fun HapticDashboard() {
 LaunchedEffect(isMasterSwitchOn, selectedPreset, customAmplitude, customBassBoost, syncOffsetMs, dynamicsContrast,
                   stylePreset,
                   isForceDefaultAmpActive,
-                 synthLraF0, synthLraQ, synthRateHz, synthAttackImpact, synthDecayImpact, synthAttackContinuous, synthDecayContinuous,
+                 synthLraF0, synthLraQ, synthAttackImpact, synthDecayImpact, synthAttackContinuous, synthDecayContinuous,
                  synthReleaseTau, synthSustainLevel, synthThermalWarn, synthThermalCrit, synthThermalRth, synthThermalCth,
                  synthImpactGain, synthContinuousGain, synthTextureGain, synthMasterGain) {
+         // Slider drags can emit dozens of state changes per second. Compose
+         // cancels this effect on each change, so only the settled value is
+         // persisted and broadcast to hooked applications.
+         delay(180)
          prefs.edit().apply {
+             remove("synth_rate_hz")
              putBoolean("master_switch", isMasterSwitchOn)
              putBoolean("force_default_amplitude", isForceDefaultAmpActive)
              putInt("selected_preset", selectedPreset.ordinal)
@@ -597,7 +632,6 @@ LaunchedEffect(isMasterSwitchOn, selectedPreset, customAmplitude, customBassBoos
              putString("style_preset", stylePreset.key)
              putFloat("synth_lra_f0", synthLraF0)
              putFloat("synth_lra_q", synthLraQ)
-             putInt("synth_rate_hz", synthRateHz)
              putFloat("synth_attack_impact", synthAttackImpact)
              putFloat("synth_decay_impact", synthDecayImpact)
              putFloat("synth_attack_continuous", synthAttackContinuous)
@@ -677,10 +711,10 @@ LaunchedEffect(isMasterSwitchOn, selectedPreset, customAmplitude, customBassBoos
         ) { tab ->
             if (tab == DashboardTab.CONSOLE) {
         val scrollState = rememberScrollState()
+        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
         Column(
-            
-            
-            modifier = Modifier.fillMaxSize().verticalScroll(scrollState).padding(start = 16.dp, end = 16.dp, top = 24.dp, bottom = 100.dp),
+            modifier = Modifier.widthIn(max = 720.dp).fillMaxSize()
+                .verticalScroll(scrollState).padding(start = 16.dp, end = 16.dp, top = 24.dp, bottom = 100.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
             IOSHeaderCard(onRestartScopedApps = { showRestartDialog = true }, onShowAbout = { dashboardTab = DashboardTab.ABOUT })
@@ -710,23 +744,22 @@ LaunchedEffect(isMasterSwitchOn, selectedPreset, customAmplitude, customBassBoos
                 showAdvancedSettings, { showAdvancedSettings = !showAdvancedSettings },
                 customAmplitude, { customAmplitude = it },
                 customBassBoost, { customBassBoost = it },
-                synthLraF0, { synthLraF0 = it; prefs.edit().putFloat("synth_lra_f0", it).apply() },
-                synthLraQ, { synthLraQ = it; prefs.edit().putFloat("synth_lra_q", it).apply() },
-                synthRateHz, { synthRateHz = it; prefs.edit().putInt("synth_rate_hz", it).apply() },
-                synthAttackImpact, { synthAttackImpact = it; prefs.edit().putFloat("synth_attack_impact", it).apply() },
-                synthDecayImpact, { synthDecayImpact = it; prefs.edit().putFloat("synth_decay_impact", it).apply() },
-                synthAttackContinuous, { synthAttackContinuous = it; prefs.edit().putFloat("synth_attack_continuous", it).apply() },
-                synthDecayContinuous, { synthDecayContinuous = it; prefs.edit().putFloat("synth_decay_continuous", it).apply() },
-                synthReleaseTau, { synthReleaseTau = it; prefs.edit().putFloat("synth_release", it).apply() },
-                synthSustainLevel, { synthSustainLevel = it; prefs.edit().putFloat("synth_sustain", it).apply() },
-                synthThermalWarn, { synthThermalWarn = it; prefs.edit().putFloat("synth_thermal_warn", it).apply() },
-                synthThermalCrit, { synthThermalCrit = it; prefs.edit().putFloat("synth_thermal_crit", it).apply() },
-                synthThermalRth, { synthThermalRth = it; prefs.edit().putFloat("synth_thermal_rth", it).apply() },
-                synthThermalCth, { synthThermalCth = it; prefs.edit().putFloat("synth_thermal_cth", it).apply() },
-                synthImpactGain, { synthImpactGain = it; prefs.edit().putFloat("synth_impact_gain", it).apply() },
-                synthContinuousGain, { synthContinuousGain = it; prefs.edit().putFloat("synth_continuous_gain", it).apply() },
-                synthTextureGain, { synthTextureGain = it; prefs.edit().putFloat("synth_texture_gain", it).apply() },
-                synthMasterGain, { synthMasterGain = it; prefs.edit().putFloat("synth_master_gain", it).apply() },
+                synthLraF0, { synthLraF0 = it },
+                synthLraQ, { synthLraQ = it },
+                synthAttackImpact, { synthAttackImpact = it },
+                synthDecayImpact, { synthDecayImpact = it },
+                synthAttackContinuous, { synthAttackContinuous = it },
+                synthDecayContinuous, { synthDecayContinuous = it },
+                synthReleaseTau, { synthReleaseTau = it },
+                synthSustainLevel, { synthSustainLevel = it },
+                synthThermalWarn, { synthThermalWarn = it },
+                synthThermalCrit, { synthThermalCrit = it },
+                synthThermalRth, { synthThermalRth = it },
+                synthThermalCth, { synthThermalCth = it },
+                synthImpactGain, { synthImpactGain = it },
+                synthContinuousGain, { synthContinuousGain = it },
+                synthTextureGain, { synthTextureGain = it },
+                synthMasterGain, { synthMasterGain = it },
                 stylePreset, { stylePreset = it },
 
                 isForceDefaultAmpActive, { isForceDefaultAmpActive = !isForceDefaultAmpActive },
@@ -744,7 +777,8 @@ LaunchedEffect(isMasterSwitchOn, selectedPreset, customAmplitude, customBassBoos
                 },
                 logs = consoleLogState.logs
             )
-}
+        }
+        }
 
         
         
@@ -764,9 +798,15 @@ LaunchedEffect(isMasterSwitchOn, selectedPreset, customAmplitude, customBassBoos
             }
             )
             } else if (tab == DashboardTab.APPS) {
-                ScopedAppsScreen()
+                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
+                    Box(Modifier.widthIn(max = 720.dp).fillMaxSize()) { ScopedAppsScreen() }
+                }
             } else {
-                AboutScreen(onBack = { dashboardTab = DashboardTab.CONSOLE })
+                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
+                    Box(Modifier.widthIn(max = 720.dp).fillMaxSize()) {
+                        AboutScreen(onBack = { dashboardTab = DashboardTab.CONSOLE })
+                    }
+                }
             }
         }
         LiquidGlassTabBar(
@@ -906,7 +946,7 @@ private fun LiquidGlassTabBar(
                             Text(
                                 title,
                                 color = ink,
-                                fontSize = 10.sp,
+                                fontSize = 11.sp,
                                 fontWeight = FontWeight.SemiBold,
                                 maxLines = 1,
                             )
@@ -1150,6 +1190,7 @@ private fun WhitelistPanel(
         mutableStateOf(scopedPrefs.getFloat("dynamics_contrast", global.getFloat("dynamics_contrast", 1.0f)).let { if (it.isFinite()) it.coerceIn(0.5f, 2.0f) else 1.0f })
     }
     LaunchedEffect(enabled, amp, boost, syncMs, contrast) {
+        delay(160)
         scopedPrefs.edit().putBoolean("master_switch", enabled).putFloat("haptic_amplitude", amp).putFloat("haptic_bass_boost", boost).putFloat("sync_offset_ms", syncMs).putFloat("dynamics_contrast", contrast).apply()
         // P1: Deliver to current package only; no global broadcast.
         runCatching { ConfigRefreshReceiver.sendRefresh(context, listOf(packageName)) }
@@ -1186,10 +1227,11 @@ fun IOSHeaderCard(
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Column {
+        Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
             Text("MusicHapticsX", color = textPrimary(), fontSize = 28.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.5).sp,
                 modifier = Modifier.clickable { onShowAbout() }
             )
+            Text("实时音乐触觉", color = textSecondary(), fontSize = 13.sp, letterSpacing = 0.2.sp)
         }
         IconButton(onClick = {
             hapticEngine.perform(HapticFeedbackEngine.HapticStyle.KICK)
@@ -1356,6 +1398,58 @@ fun IOSHardwareProfileCard(
     }
 }
 @Composable
+private fun AdvancedSettingsSection(
+    title: String,
+    description: String,
+    initiallyExpanded: Boolean = false,
+    content: @Composable ColumnScope.() -> Unit
+) {
+    var expanded by rememberSaveable(title) { mutableStateOf(initiallyExpanded) }
+    val chevronRotation by animateFloatAsState(
+        targetValue = if (expanded) 180f else 0f,
+        animationSpec = tween(220),
+        label = "advanced-section-chevron"
+    )
+    Column(
+        Modifier.fillMaxWidth()
+            .clip(RoundedCornerShape(16.dp))
+            .background(if (isDark()) IOSColors.darkCardAlt.copy(alpha = 0.68f) else IOSColors.lightCardAlt.copy(alpha = 0.76f))
+            .padding(horizontal = 14.dp, vertical = 12.dp)
+    ) {
+        Row(
+            Modifier.fillMaxWidth()
+                .clip(RoundedCornerShape(10.dp))
+                .clickable(role = Role.Button) { expanded = !expanded }
+                .semantics { stateDescription = if (expanded) "已展开" else "已收起" }
+                .padding(vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                Text(title, color = textPrimary(), fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                Text(description, color = textSecondary(), fontSize = 12.sp)
+            }
+            Icon(
+                Icons.Default.ExpandMore,
+                contentDescription = if (expanded) "收起 $title" else "展开 $title",
+                tint = textSecondary(),
+                modifier = Modifier.size(22.dp).rotate(chevronRotation)
+            )
+        }
+        AnimatedVisibility(
+            visible = expanded,
+            enter = expandVertically(tween(240, easing = LinearOutSlowInEasing), Alignment.Top) + fadeIn(tween(180)),
+            exit = shrinkVertically(tween(200, easing = FastOutLinearInEasing), Alignment.Top) + fadeOut(tween(140))
+        ) {
+            Column(
+                Modifier.fillMaxWidth().padding(top = 14.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp),
+                content = content
+            )
+        }
+    }
+}
+
+@Composable
 fun IOSControlPanel(
     selectedPreset: Preset, onPresetChange: (Preset) -> Unit,
     showAdvancedSettings: Boolean, onAdvancedSettingsToggle: () -> Unit,
@@ -1363,7 +1457,6 @@ fun IOSControlPanel(
     customBassBoost: Float, onBassBoostChange: (Float) -> Unit,
     synthLraF0: Float, onSynthLraF0Change: (Float) -> Unit,
     synthLraQ: Float, onSynthLraQChange: (Float) -> Unit,
-    synthRateHz: Int, onSynthRateHzChange: (Int) -> Unit,
     synthAttackImpact: Float, onSynthAttackImpactChange: (Float) -> Unit,
     synthDecayImpact: Float, onSynthDecayImpactChange: (Float) -> Unit,
     synthAttackContinuous: Float, onSynthAttackContinuousChange: (Float) -> Unit,
@@ -1429,7 +1522,7 @@ fun IOSControlPanel(
                             ) {
                                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                                     Text(preset.label, color = if (isSelected) IOSColors.blue else textSecondary(), fontSize = 12.sp, fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal, maxLines = 1)
-                                    Text(preset.description, color = if (isSelected) IOSColors.blue.copy(alpha = 0.7f) else textTertiary(), fontSize = 9.sp, maxLines = 1)
+                                    Text(preset.description, color = if (isSelected) IOSColors.blue.copy(alpha = 0.8f) else textSecondary(), fontSize = 11.sp, maxLines = 1)
                                 }
                             }
                         }
@@ -1442,53 +1535,70 @@ fun IOSControlPanel(
                 "锐度 ${"%.2f".format(stylePreset.sharpness)} · 起音 x${"%.2f".format(stylePreset.attackScale)} · " +
                     "频段 ${stylePreset.lowCutHz.toInt()}-${stylePreset.highCutHz.toInt()}Hz · " +
                     "冷却 ${stylePreset.cooldownMs}ms · 增益 x${"%.2f".format(stylePreset.ampScale)}",
-                color = textTertiary(), fontSize = 10.sp,
+                color = textSecondary(), fontSize = 12.sp,
             )
         }
 
         AnimatedVisibility(
             visible = showAdvancedSettings,
-            enter = expandVertically(tween(300, easing = LinearOutSlowInEasing), Alignment.Top) + fadeIn(tween(250)),  
-            exit = shrinkVertically(tween(300, easing = FastOutLinearInEasing), Alignment.Top) + fadeOut(tween(200))  
+            enter = expandVertically(tween(300, easing = LinearOutSlowInEasing), Alignment.Top) + fadeIn(tween(250)),
+            exit = shrinkVertically(tween(260, easing = FastOutLinearInEasing), Alignment.Top) + fadeOut(tween(180))
         ) {
-            Column(Modifier.fillMaxWidth().liquidGlass().padding(18.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                Text(stringResource(R.string.advanced_settings), color = textSecondary(), fontSize = 13.sp, fontWeight = FontWeight.Medium)
-                Text("高级调校仅建议在了解当前执行器特性的情况下修改", color = textTertiary(), fontSize = 11.sp)
-                HorizontalDivider(color = separatorColor(), thickness = 0.5.dp)
-                
-                
-                
-                Text(stringResource(R.string.drive_mode), color = textSecondary(), fontSize = 13.sp, fontWeight = FontWeight.Medium)
-                IOSButton(stringResource(R.string.force_full_drive), isForceDefaultAmpActive, Modifier.fillMaxWidth(),
-                    hapticStyle = if (!isForceDefaultAmpActive) HapticFeedbackEngine.HapticStyle.KICK else HapticFeedbackEngine.HapticStyle.IMPACT
-                ) { onForceDefaultAmpClick() }
-                Text(stringResource(R.string.force_drive_hint),
-                    color = textTertiary(), fontSize = 10.sp
-                )
-                HorizontalDivider(color = separatorColor(), thickness = 0.5.dp)
-                Text(stringResource(R.string.synth_params), color = textSecondary(), fontSize = 13.sp, fontWeight = FontWeight.Medium)
-                IOSSettingSliderRow("LRA 谐振频率", synthLraF0, 150f..250f, "Hz", onSynthLraF0Change)
-                IOSSettingSliderRow("LRA 品质因子 Q", synthLraQ, 5f..30f, "", onSynthLraQChange)
-                IOSSettingSliderRow("合成帧率", synthRateHz.toFloat(), 30f..120f, "Hz", { onSynthRateHzChange(it.toInt()) })
-                IOSSettingSliderRow("冲击攻击时间", synthAttackImpact * 1000f, 0.1f..10f, "ms", { onSynthAttackImpactChange(it / 1000f) })
-                IOSSettingSliderRow("冲击衰减时间", synthDecayImpact * 1000f, 1f..100f, "ms", { onSynthDecayImpactChange(it / 1000f) })
-                IOSSettingSliderRow("持续音攻击时间", synthAttackContinuous * 1000f, 1f..50f, "ms", { onSynthAttackContinuousChange(it / 1000f) })
-                IOSSettingSliderRow("持续音衰减时间", synthDecayContinuous * 1000f, 10f..200f, "ms", { onSynthDecayContinuousChange(it / 1000f) })
-                IOSSettingSliderRow("释放时间", synthReleaseTau * 1000f, 10f..200f, "ms", { onSynthReleaseTauChange(it / 1000f) })
-                IOSSettingSliderRow("维持电平", synthSustainLevel, 0.1f..0.8f, "", onSynthSustainLevelChange)
-                HorizontalDivider(color = separatorColor(), thickness = 0.5.dp)
-                Text(stringResource(R.string.thermal_params), color = textSecondary(), fontSize = 13.sp, fontWeight = FontWeight.Medium)
-                Text("软件热负载模型参数，不是手机提供的真实马达温度传感器读数", color = textTertiary(), fontSize = 11.sp)
-                IOSSettingSliderRow("热警告温度", synthThermalWarn, 50f..85f, "°C", onSynthThermalWarnChange)
-                IOSSettingSliderRow("热临界温度", synthThermalCrit, 80f..110f, "°C", onSynthThermalCritChange)
-                IOSSettingSliderRow("热阻 Rth", synthThermalRth, 10f..50f, "°C/W", onSynthThermalRthChange)
-                IOSSettingSliderRow("热容 Cth", synthThermalCth, 0.5f..5.0f, "J/°C", onSynthThermalCthChange)
-                HorizontalDivider(color = separatorColor(), thickness = 0.5.dp)
-                Text(stringResource(R.string.triple_gain), color = textSecondary(), fontSize = 13.sp, fontWeight = FontWeight.Medium)
-                IOSSettingSliderRow("冲击增益", synthImpactGain, 0.1f..3.0f, "x", onSynthImpactGainChange)
-                IOSSettingSliderRow("持续音增益", synthContinuousGain, 0.1f..3.0f, "x", onSynthContinuousGainChange)
-                IOSSettingSliderRow("纹理增益", synthTextureGain, 0.1f..3.0f, "x", onSynthTextureGainChange)
-                IOSSettingSliderRow("主增益", synthMasterGain, 0.1f..3.0f, "x", onSynthMasterGainChange)
+            Column(Modifier.fillMaxWidth().liquidGlass().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(stringResource(R.string.advanced_settings), color = textPrimary(), fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+                    Text("按调校目的分组，展开后再调整参数", color = textSecondary(), fontSize = 12.sp)
+                }
+
+                AdvancedSettingsSection(
+                    title = "执行器与驱动",
+                    description = "驱动策略、LRA 谐振频率与品质因子",
+                    initiallyExpanded = true
+                ) {
+                    IOSButton(
+                        stringResource(R.string.force_full_drive), isForceDefaultAmpActive, Modifier.fillMaxWidth(),
+                        hapticStyle = if (!isForceDefaultAmpActive) HapticFeedbackEngine.HapticStyle.KICK else HapticFeedbackEngine.HapticStyle.IMPACT
+                    ) { onForceDefaultAmpClick() }
+                    Text(stringResource(R.string.force_drive_hint), color = textSecondary(), fontSize = 12.sp)
+                    IOSSettingSliderRow("LRA 谐振频率", synthLraF0, 150f..250f, "Hz", onSynthLraF0Change)
+                    IOSSettingSliderRow("LRA 品质因子 Q", synthLraQ, 5f..30f, "", onSynthLraQChange)
+                }
+
+                AdvancedSettingsSection(
+                    title = "波形包络",
+                    description = "控制冲击、持续触感和释放过程"
+                ) {
+                    IOSSettingSliderRow("冲击攻击时间", synthAttackImpact * 1000f, 0.1f..10f, "ms", { onSynthAttackImpactChange(it / 1000f) })
+                    IOSSettingSliderRow("冲击衰减时间", synthDecayImpact * 1000f, 1f..100f, "ms", { onSynthDecayImpactChange(it / 1000f) })
+                    IOSSettingSliderRow("持续音攻击时间", synthAttackContinuous * 1000f, 1f..50f, "ms", { onSynthAttackContinuousChange(it / 1000f) })
+                    IOSSettingSliderRow("持续音衰减时间", synthDecayContinuous * 1000f, 10f..200f, "ms", { onSynthDecayContinuousChange(it / 1000f) })
+                    IOSSettingSliderRow("释放时间", synthReleaseTau * 1000f, 10f..200f, "ms", { onSynthReleaseTauChange(it / 1000f) })
+                    IOSSettingSliderRow("维持电平", synthSustainLevel, 0.1f..0.8f, "", onSynthSustainLevelChange)
+                }
+
+                AdvancedSettingsSection(
+                    title = "软件热负载估算",
+                    description = "仅用于 Kotlin 振幅合成路径，不是硬件温度保护"
+                ) {
+                    Text(
+                        "分级脉冲与 Native Direct Drive 不使用此模型。它不是实测马达温度，也不构成驱动或 HAL 层硬件保护",
+                        color = textSecondary(), fontSize = 12.sp
+                    )
+                    IOSSettingSliderRow("热警告温度", synthThermalWarn, 50f..85f, "°C", onSynthThermalWarnChange)
+                    IOSSettingSliderRow("热临界温度", synthThermalCrit, 80f..110f, "°C", onSynthThermalCritChange)
+                    IOSSettingSliderRow("热阻 Rth", synthThermalRth, 10f..50f, "°C/W", onSynthThermalRthChange)
+                    IOSSettingSliderRow("热容 Cth", synthThermalCth, 0.5f..5.0f, "J/°C", onSynthThermalCthChange)
+                }
+
+                AdvancedSettingsSection(
+                    title = "层级增益",
+                    description = "分别调节瞬态、持续音、纹理与总输出"
+                ) {
+                    IOSSettingSliderRow("冲击增益", synthImpactGain, 0.1f..3.0f, "x", onSynthImpactGainChange)
+                    IOSSettingSliderRow("持续音增益", synthContinuousGain, 0.1f..3.0f, "x", onSynthContinuousGainChange)
+                    IOSSettingSliderRow("纹理增益", synthTextureGain, 0.1f..3.0f, "x", onSynthTextureGainChange)
+                    IOSSettingSliderRow("主增益", synthMasterGain, 0.1f..3.0f, "x", onSynthMasterGainChange)
+                }
             }
         }
 
@@ -1533,7 +1643,7 @@ fun AboutScreen(onBack: () -> Unit) {
             
             Column(Modifier.fillMaxWidth().liquidGlass().padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text(stringResource(R.string.developer_info), color = textSecondary(), fontSize = 13.sp, fontWeight = FontWeight.Medium)
-                Text(stringResource(R.string.developer_info) + "：" + stringResource(R.string.developer), color = textPrimary(), fontSize = 16.sp)
+                Text(stringResource(R.string.developer), color = textPrimary(), fontSize = 16.sp)
                 IOSButton("QQ交流群：1047262325", false, Modifier.fillMaxWidth(), HapticFeedbackEngine.HapticStyle.SUCCESS) {
                     val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
                     clipboard.setPrimaryClip(ClipData.newPlainText("QQ群号", "1047262325"))

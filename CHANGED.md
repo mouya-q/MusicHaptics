@@ -1,6 +1,18 @@
 # Changes
 
-Current source version: **6.2.0**
+Current source version: **6.4.2**
+
+## 6.4.2
+
+### Real-time ingress, settings and glass rendering
+
+- Audio ingress now uses 1024-frame batches and a 64-slot queue. Timestamped audio is preserved while it is scheduled for future playback; fully expired batches are dropped only after the 150 ms late window. Unknown-timestamp input uses a four-batch freshness budget. Telemetry separates stale drops from queue-overflow drops. A discontinuity marker is attached to the first accepted batch after an overflow, so older queued audio is never reset out of order.
+- Both DSP backends reset filter/spectral history after a skipped-PCM gap while preserving already published onset events. The Rust C ABI is now version 3. The C++ compatibility backend processes every frame in 256-frame internal windows instead of truncating larger ingress batches.
+- Dashboard and per-app settings now debounce persistence and targeted refresh broadcasts while sliders are moving. The obsolete synthesis-rate slider was removed because its value never controlled the envelope timing grid.
+- Root hardware profile IDs for Xiaomi 17 Pro and OPPO Reno8 Pro now resolve through the persisted profile router. The Android 13+ OEM-maintenance cohort heuristic remains intentional and is documented as a prior, not a hardware capability probe.
+- Transparent status/navigation bars now follow the system light/dark theme. Slider controls expose progress semantics to accessibility services, the console is width-constrained on large screens, and compact captions use a more legible minimum size. Advanced actuator, envelope, thermal-estimate and gain controls are grouped into individually expandable sections.
+- LiquidGlass/backdrop receives selected upstream 2.0.2 fixes: per-corner refraction coordinates, the `Paint.nativePaint` accessor migration and extended-sRGB RuntimeShader color uniforms. The existing Android/Compose toolchain is retained; this is a source backport, not a full upstream dependency migration.
+- README platform floor corrected to Android 9 / API 28, matching `minSdk = 28`.
 
 ## 6.4.1
 

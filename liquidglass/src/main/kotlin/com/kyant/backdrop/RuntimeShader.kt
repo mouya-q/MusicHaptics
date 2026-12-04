@@ -4,7 +4,7 @@ import android.os.Build
 import androidx.annotation.RequiresApi
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shader
-import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.graphics.toColorLong
 
 /**
  * Platform-independent handle to an AGSL runtime shader.
@@ -54,5 +54,5 @@ internal class AndroidRuntimeShader(val shader: android.graphics.RuntimeShader) 
     override fun setIntUniform(name: String, value1: Int, value2: Int, value3: Int) = shader.setIntUniform(name, value1, value2, value3)
     override fun setIntUniform(name: String, value1: Int, value2: Int, value3: Int, value4: Int) = shader.setIntUniform(name, value1, value2, value3, value4)
     override fun setIntUniform(name: String, values: IntArray) = shader.setIntUniform(name, values)
-    override fun setColorUniform(name: String, color: Color) = shader.setColorUniform(name, color.toArgb())
+    override fun setColorUniform(name: String, color: Color) = shader.setColorUniform(name, color.toColorLong())
 }

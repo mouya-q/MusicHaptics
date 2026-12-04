@@ -549,6 +549,33 @@ private:
     }
 
 public:
+    // Reset only analysis continuity after ingress deliberately skips stale PCM.
+    // Keep onset queues and thermal history: detected events retain playback times,
+    // and queue pressure must never masquerade as actuator cooling.
+    void resetAnalysisAfterGap() {
+        // A skipped audio interval breaks spectral continuity, not actuator
+        // thermal history. Preserve the accumulated software heat estimate so
+        // queue pressure cannot accidentally cool the motor model to ambient.
+        const float retainedCoilTemp = coilTemp_;
+        const float retainedMagnetTemp = magnetTemp_;
+        clearAnalysisState();
+        coilTemp_ = retainedCoilTemp;
+        magnetTemp_ = retainedMagnetTemp;
+        subLowPass_.reset();
+        midHighPass_.reset();
+        midLowPass_.reset();
+        textureHighPass_.reset();
+        bassHp_.reset();
+        bassLp_.reset();
+        lowMidHp_.reset();
+        lowMidLp_.reset();
+        vocalHp_.reset();
+        vocalLp_.reset();
+        presenceHp_.reset();
+        presenceLp_.reset();
+        airHp_.reset();
+    }
+
     void clearHapticBuffer() {
         semanticReadIdx_.store(semanticWriteIdx_.load(std::memory_order_acquire), std::memory_order_release);
         onsetReadIdx_.store(onsetWriteIdx_.load(std::memory_order_acquire), std::memory_order_release);

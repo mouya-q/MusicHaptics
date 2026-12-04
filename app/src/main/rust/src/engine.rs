@@ -531,6 +531,26 @@ impl Engine {
         // running at all" diagnostic lie after every pause/resume.
     }
 
+    /// Reset analysis recurrence after ingress skips PCM while preserving
+    /// already timestamped onset events and cumulative diagnostics.
+    pub fn discontinuity(&mut self) {
+        self.history = [0.0; WINDOW];
+        self.previous_magnitudes = [0.0; WINDOW / 2];
+        self.write_pos = 0;
+        self.filled = 0;
+        self.reset_filter_states();
+        self.detector.reset();
+        self.last_band_telemetry = [0.0; 7];
+        self.seg_energy = [[0.0; SEGMENTS]; 5];
+        self.anchor_ns = 0;
+        self.anchor_sample = self.total_samples;
+        for slot in self.latest_semantic.iter() {
+            slot.store(0, Ordering::Relaxed);
+        }
+        // Keep the onset and semantic FIFOs intact: consumers run independently
+        // and may still need frames already published for valid playback times.
+    }
+
     /// Push mono PCM. `out_telemetry` receives a fixed-layout diagnostic vector.
     ///
     /// Telemetry layout (must stay in sync with `NativeBridge.cpp`):
@@ -1190,6 +1210,36 @@ mod tests {
         let mut oldest = AnalysisFrame::default();
         assert!(e.pop_semantic(&mut oldest));
         assert!(oldest.kick > latest.kick, "FIFO head is older and louder");
+    }
+
+    #[test]
+    fn discontinuity_resets_analysis_history_without_rewinding_counters() {
+        let mut e = engine();
+        let mut telemetry = [0.0f32; 15];
+        e.process(&vec![0.2f32; 700], &mut telemetry);
+        assert!(e.filled > 0);
+        let total_samples = e.total_samples;
+        let blocks = e.blocks;
+        let windows = e.windows;
+        let queued_onset = OnsetFrame { kick: 0.7, due_ns: 1_234_567, ..OnsetFrame::default() };
+        let queued_semantic = AnalysisFrame { kick: 0.4, loudness: 0.6, ..AnalysisFrame::default() };
+        e.onsets.push(queued_onset);
+        e.semantics.push(queued_semantic);
+
+        e.discontinuity();
+
+        assert_eq!(e.onsets.len(), 1, "already timestamped onset frames survive a PCM gap");
+        assert_eq!(e.semantics.len(), 1, "already published semantic frames survive a PCM gap");
+        assert_eq!(e.onsets.pop(), Some(queued_onset));
+        assert_eq!(e.semantics.pop(), Some(queued_semantic));
+        assert_eq!(e.filled, 0);
+        assert_eq!(e.write_pos, 0);
+        assert_eq!(e.total_samples, total_samples);
+        assert_eq!(e.blocks, blocks);
+        assert_eq!(e.windows, windows);
+        assert_eq!(e.anchor_ns, 0);
+        assert!(e.history.iter().all(|sample| *sample == 0.0));
+        assert!(e.previous_magnitudes.iter().all(|value| *value == 0.0));
     }
 
     #[test]

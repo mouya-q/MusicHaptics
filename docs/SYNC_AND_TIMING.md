@@ -1,10 +1,14 @@
-# Sync and Timing (6.2.0)
+# Sync and Timing (6.4.2; scheduler architecture introduced in 6.2.0)
 
 Until 6.1.4 an onset fired the actuator as soon as its PCM had been *analysed*.
 `AudioTrack.write` returns once frames are copied into the track buffer, so the
 haptic led the sound by the buffer depth: tens of ms for small buffers, seconds
 for large blocking float writes (the Kugou trace). 6.2.0 schedules against the
 playback clock instead.
+
+## Audio ingress latency budget
+
+`AudioIngress` submits PCM to the analysis worker in batches of at most 1024 frames and approximately 22 ms. The ring has 64 slots (about 1.36 s at 48 kHz). When a batch has a known playback timestamp, it is retained while scheduled for the future or still within the scheduler's 150 ms late tolerance; only a batch whose entire audible interval has expired is discarded. For unknown-timestamp input, the worker keeps at most four pending batches (about 88 ms at 48 kHz; the per-batch duration is also bounded for lower-rate sources) to avoid replaying stale data. Frames discarded as `stale` are distinct from new frames rejected as `overflow`. This freshness policy does not mistake legitimate AudioTrack pre-buffering for worker lag. The native onset scheduler described below is a separate queue and keeps its own late-event policy. Whenever ingress skips PCM, a sequence marker resets filter and detector history before the first retained post-gap block. Previously emitted onsets remain in the scheduler queue because their playback timestamps are still meaningful. The Rust C ABI carrying this operation is version 3.
 
 ## Pipeline
 

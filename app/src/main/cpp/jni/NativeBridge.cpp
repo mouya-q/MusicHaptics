@@ -59,10 +59,10 @@ struct EngineSlot : public haptic::HapticEngine {
     std::atomic<uint64_t> rust_calls{0};
     std::atomic<uint64_t> rust_onsets{0};
     std::atomic<float> input_sample_rate{48000.0f};
-    // The Rust Engine has one mutable producer. Serialize PCM processing,
-    // preference updates and reset calls; scheduler consumers only pop from
-    // the independent lock-free rings and never take this mutex.
-    std::mutex rustProducerMutex;
+    // Analysis state has one mutable producer regardless of the selected
+    // C++ or Rust backend. Serialize PCM processing, profile/config changes,
+    // and discontinuity resets; scheduler consumers only pop independent rings.
+    std::mutex analysisProducerMutex;
 };
 
 static JavaVM* g_jvm = nullptr;
@@ -1481,7 +1481,7 @@ Java_com_mouya_musichaptics_NativeBridge_nativeConfigure(
         // be analysed with 48 kHz edges -- a ~9% shift across every band.
         auto* slot = static_cast<EngineSlot*>(engine);
         if (slot->rust_ready.load(std::memory_order_acquire) && slot->rust) {
-            std::lock_guard<std::mutex> rustLock(slot->rustProducerMutex);
+            std::lock_guard<std::mutex> analysisLock(slot->analysisProducerMutex);
             if (mhx_engine_set_sample_rate(slot->rust, sampleRate) == 1) {
                 LOGI("[DSP] Rust core rebuilt band filters for %.0f Hz", sampleRate);
             }
@@ -1518,7 +1518,7 @@ Java_com_mouya_musichaptics_NativeBridge_nativeConfigureOutput(
         // at, so "bass" and "crisp" produced almost identical haptics.
         auto* slot = static_cast<EngineSlot*>(engine);
         if (slot->rust_ready.load(std::memory_order_acquire) && slot->rust) {
-            std::lock_guard<std::mutex> rustLock(slot->rustProducerMutex);
+            std::lock_guard<std::mutex> analysisLock(slot->analysisProducerMutex);
             // Publish pre-output band energy. The shared scheduler applies user,
             // style and master gains once; baking styleAmpScale here caused a
             // second multiplication and made quiet/loud passages collapse.
@@ -1570,8 +1570,9 @@ Java_com_mouya_musichaptics_NativeBridge_nativeProcessAudioDirect(
     const bool useRust = slot->rust_ready.load(std::memory_order_acquire) &&
                          slot->backend.load(std::memory_order_acquire) ==
                              static_cast<int>(AnalysisBackend::Rust);
-    std::unique_lock<std::mutex> rustLock(slot->rustProducerMutex, std::defer_lock);
-    if (useRust) rustLock.lock();
+    // Both analysers mutate per-engine history on this worker. Serialize the
+    // selected backend with gap resets and Rust configuration mutations.
+    std::unique_lock<std::mutex> analysisLock(slot->analysisProducerMutex);
 
     // Work in a local buffer and publish with SetFloatArrayRegion. The previous
     // code held GetPrimitiveArrayCritical (which suspends GC and forbids other JNI
@@ -1638,7 +1639,26 @@ Java_com_mouya_musichaptics_NativeBridge_nativeProcessAudioDirect(
             rustTelemetry[13] < 0.0f ? 0.0f : rustTelemetry[13]);
         slot->rust_onsets.store(emitted, std::memory_order_relaxed);
     } else {
-        engine->processAudioBlock(inputPtr, size, telemetry);
+        // The legacy C++ analyser works in fixed 256-frame windows. AudioIngress
+        // batches are 1024 frames, so process the entire batch instead of letting
+        // HapticEngine's defensive size clamp silently discard its tail. Keep the
+        // newest continuous telemetry and peak transient values across windows.
+        std::fill_n(telemetry, 64, 0.0f);
+        float chunkTelemetry[64] = {};
+        float peakOnsets[4] = {0.0f, 0.0f, 0.0f, 0.0f};
+        for (int offset = 0; offset < size; offset += 256) {
+            const int chunkSize = std::min(256, size - offset);
+            std::fill_n(chunkTelemetry, 64, 0.0f);
+            engine->processAudioBlock(inputPtr + offset, chunkSize, chunkTelemetry);
+            std::copy(chunkTelemetry, chunkTelemetry + 64, telemetry);
+            for (int i = 0; i < 4; ++i) {
+                peakOnsets[i] = std::max(peakOnsets[i], chunkTelemetry[20 + i]);
+            }
+        }
+        telemetry[7] = std::max(telemetry[7],
+            std::max(std::max(peakOnsets[0], peakOnsets[1]),
+                     std::max(peakOnsets[2], peakOnsets[3])) > 0.0f ? 1.0f : 0.0f);
+        for (int i = 0; i < 4; ++i) telemetry[20 + i] = peakOnsets[i];
     }
 
     const jsize publishCount = std::min<jsize>(outLength, 64);
@@ -1660,6 +1680,20 @@ Java_com_mouya_musichaptics_NativeBridge_nativeAudioSilenceMs(JNIEnv*, jobject) 
 }
 
 JNIEXPORT void JNICALL
+Java_com_mouya_musichaptics_NativeBridge_nativeNotifyAudioDiscontinuity(
+    JNIEnv*, jobject, jlong ptr) {
+    auto* engine = reinterpret_cast<haptic::HapticEngine*>(ptr);
+    if (!engine) return;
+
+    auto* slot = static_cast<EngineSlot*>(engine);
+    std::lock_guard<std::mutex> analysisLock(slot->analysisProducerMutex);
+    engine->resetAnalysisAfterGap();
+    if (slot->rust_ready.load(std::memory_order_acquire) && slot->rust) {
+        mhx_engine_discontinuity(slot->rust);
+    }
+}
+
+JNIEXPORT void JNICALL
 Java_com_mouya_musichaptics_NativeBridge_nativeClearHapticBuffer(
     JNIEnv* env, jobject thiz, jlong ptr) {
     auto* engine = reinterpret_cast<haptic::HapticEngine*>(ptr);
@@ -1668,7 +1702,7 @@ Java_com_mouya_musichaptics_NativeBridge_nativeClearHapticBuffer(
         engine->clearHapticBuffer();
         auto* slot = static_cast<EngineSlot*>(engine);
         if (slot->rust_ready.load(std::memory_order_acquire) && slot->rust) {
-            std::lock_guard<std::mutex> rustLock(slot->rustProducerMutex);
+            std::lock_guard<std::mutex> analysisLock(slot->analysisProducerMutex);
             mhx_engine_reset(slot->rust);
         }
     }

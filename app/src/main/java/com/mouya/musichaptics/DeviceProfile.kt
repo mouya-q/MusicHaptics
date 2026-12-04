@@ -239,8 +239,8 @@ data class DeviceProfile(
         )
 
         val FLAGSHIP_XAXIS = DeviceProfile(
-            name = "Flagship X-axis · Auto-Detected",
-            description = "Detected high-end haptic capability (API 33+ full primitive support); using X-axis aggressive params",
+            name = "Flagship · Cohort Inference",
+            description = "Inferred from OEM maintenance and device-generation signals (including API 33+); actuator capability is not directly measured",
             minGuaranteedAmplitude = 12,
             boostExponent = 0.42f,
             subDur1Min = 10, subDur1Max = 28,
@@ -940,8 +940,9 @@ fun detectDeviceProfile(
         "XIAOMI11" -> return DeviceProfile.XIAOMI11
         "XIAOMI12" -> return DeviceProfile.XIAOMI12
         "XIAOMI14" -> return DeviceProfile.XIAOMI14
-        "XIAOMI15" -> return DeviceProfile.XIAOMI_15
+        "XIAOMI15", "XIAOMI_15" -> return DeviceProfile.XIAOMI_15
         "XIAOMI_ULTRA" -> return DeviceProfile.XIAOMI_ULTRA
+        "XIAOMI_17_PRO" -> return DeviceProfile.XIAOMI_17_PRO
         "REDMI_K80U_0809" -> return DeviceProfile.REDMI_K80U_0809
         "REDMI_K70U" -> return DeviceProfile.REDMI_K70U
         "ONEPLUS_11" -> return DeviceProfile.ONEPLUS_11
@@ -955,6 +956,7 @@ fun detectDeviceProfile(
         "LENOVO_Y700_GEN2" -> return DeviceProfile.LENOVO_Y700_GEN2
         "SAMSUNG_S25" -> return DeviceProfile.SAMSUNG_S25
         "VIVO_FLAGSHIP" -> return DeviceProfile.VIVO_FLAGSHIP
+        "OPPO_RENO8_PRO" -> return DeviceProfile.OPPO_RENO8_PRO
         "XIAOMI_13PRO" -> return DeviceProfile.XIAOMI_13PRO
         "XIAOMI_15PRO" -> return DeviceProfile.XIAOMI_15PRO
         "XIAOMI_MIX_FOLD" -> return DeviceProfile.XIAOMI_MIX_FOLD
@@ -1065,6 +1067,9 @@ fun detectDeviceProfile(
         
         
         
+        // Intentional generation heuristic: API 33+ is used as a prior for
+        // newer OEM-maintained flagship cohorts, not as a direct motor probe.
+        // Older devices continue through their explicit profile match or safe fallback.
         if (device.contains("houbi") || Build.VERSION.SDK_INT >= 33) {
             return DeviceProfile.FLAGSHIP_XAXIS
         }
@@ -1162,6 +1167,8 @@ fun detectDeviceProfile(
         }
     }
 
+    // Keep the same intentional OEM-maintenance cohort prior for unknown brands:
+    // API 33+ devices are inferred as newer maintained cohorts, not hardware-probed.
     if (Build.VERSION.SDK_INT >= 33) {
         return DeviceProfile.FLAGSHIP_XAXIS
     }

@@ -408,6 +408,20 @@ fun isDirectDriveAvailable(): Boolean {
         }
     }
 
+    /** Reset analyser history after AudioIngress skips stale PCM.
+     * Already timestamped onset events remain queued for the scheduler.
+     */
+    fun notifyAudioDiscontinuity() {
+        val ptr = snapshotPtr()
+        if (ptr != 0L) {
+            try {
+                nativeNotifyAudioDiscontinuity(ptr)
+            } catch (e: Exception) {
+                Log.e("NativeBridge", "notifyAudioDiscontinuity failed: ${e.message}", e)
+            }
+        }
+    }
+
     fun clearHapticBuffer() {
         val _ptr = snapshotPtr()
         if (_ptr != 0L) {
@@ -454,6 +468,7 @@ fun isDirectDriveAvailable(): Boolean {
     private external fun nativeAudioSilenceMs(): Long
     private external fun nativeGetSemanticFrames(ptr: Long, outFrames: FloatArray, maxFrames: Int): Int
     private external fun nativeClearHapticBuffer(ptr: Long)
+    private external fun nativeNotifyAudioDiscontinuity(ptr: Long)
     private external fun nativeStartScheduler(ptr: Long): Boolean
     private external fun nativeStopScheduler()
     private external fun nativeGetOnsetFrames(ptr: Long, outBuffer: FloatArray, maxFrames: Int): Int

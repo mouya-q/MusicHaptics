@@ -9,7 +9,6 @@ import kotlin.math.sqrt
 
 class HapticSynthesizer(private val profile: DeviceProfile) {
     companion object {
-        const val SYNTHESIS_RATE_HZ = 60
         const val LRA_F0 = 190f
         const val LRA_Q = 15f
         const val ATTACK_TAU_IMPACT = 0.0015f
@@ -31,11 +30,8 @@ class HapticSynthesizer(private val profile: DeviceProfile) {
         const val ONSET_CEIL = 0.70f
         const val ONSET_CURVE = 0.80f
 
-        // Segment lengths are quantised to a grid derived from the actuator, not
-        // from a fixed synthesis rate. A 60 Hz grid gives a 16.7 ms quantum,
-        // which is longer than a typical drum body, so every segment rounded up
-        // to the same value and all beats came out identical. Deriving the
-        // quantum from the actuator period keeps it a few milliseconds wide.
+        // Segment lengths are quantised to a grid derived from the actuator
+        // period, keeping the timing quantum within a few milliseconds.
         const val TIMING_QUANTUM_MIN_MS = 2f
         const val TIMING_QUANTUM_MAX_MS = 6f
         const val TIMING_QUANTUM_PERIOD_DIVISOR = 6f
@@ -66,7 +62,6 @@ class HapticSynthesizer(private val profile: DeviceProfile) {
     }
 
     data class SynthConfig(
-        val synthesisRateHz: Int = SYNTHESIS_RATE_HZ,
         val lraF0: Float = LRA_F0,
         val lraQ: Float = LRA_Q,
         val attackTauImpact: Float = ATTACK_TAU_IMPACT,
@@ -102,7 +97,6 @@ class HapticSynthesizer(private val profile: DeviceProfile) {
     fun updateParameters(value: SynthConfig) {
         val warn = finiteOr(value.thermalWarn, THERMAL_WARN).coerceIn(40f, 100f)
         config = value.copy(
-            synthesisRateHz = value.synthesisRateHz.coerceIn(30, 120),
             lraF0 = finiteOr(value.lraF0, LRA_F0).coerceIn(150f, 250f),
             lraQ = finiteOr(value.lraQ, LRA_Q).coerceIn(5f, 30f),
             attackTauImpact = finiteOr(value.attackTauImpact, ATTACK_TAU_IMPACT).coerceIn(0.0001f, 0.05f),

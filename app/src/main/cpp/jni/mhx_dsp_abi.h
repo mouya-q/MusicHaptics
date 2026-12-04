@@ -28,7 +28,7 @@ static constexpr int MHX_TELEMETRY_LEN = 15;
 static_assert(MHX_TELEMETRY_LEN == 15, "telemetry layout changed; update engine.rs and Kotlin together");
 
 // ABI version. Bumped whenever a signature or the telemetry layout changes.
-static constexpr uint32_t MHX_DSP_ABI_VERSION = 2;
+static constexpr uint32_t MHX_DSP_ABI_VERSION = 3;
 
 // Create an engine at the given sample rate. Returns null only on allocation
 // failure. The sample rate is clamped internally, so a bogus value is harmless.
@@ -84,6 +84,9 @@ void mhx_engine_reset(MhxEngineHandle handle);
 
 // Pop one onset frame (4 floats: kick, snare, vocal, body). Returns 1 on success.
 int32_t mhx_engine_pop_onset(MhxEngineHandle handle, float* out);
+
+// Reset analysis recurrence after a known PCM gap; queued onsets remain valid.
+void mhx_engine_discontinuity(MhxEngineHandle handle);
 
 // ABI 2 -- playback-clock aware onsets.
 //

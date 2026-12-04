@@ -161,7 +161,7 @@ VibrateProxy / direct drive
 
 ### 前置条件
 
-- Android 8.0+ / API 28+（当前 APK `minSdk = 28`）
+- Android 9.0+ / API 28+（当前 APK `minSdk = 28`）
 - ARM64 Android 设备
 - Root
 - LSPosed 或兼容的 Xposed API 82+ 框架

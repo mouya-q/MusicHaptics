@@ -53,7 +53,7 @@ for name in sorted(profiles - tuning): errors.append(f"device tuning missing: {n
 
 settings = [
     "master_switch", "selected_preset", "haptic_amplitude", "haptic_bass_boost", "sync_offset_ms", "dynamics_contrast", "style_preset",
-    "force_default_amplitude", "synth_lra_f0", "synth_lra_q", "synth_rate_hz",
+    "force_default_amplitude", "synth_lra_f0", "synth_lra_q",
     "synth_attack_impact", "synth_decay_impact", "synth_attack_continuous",
     "synth_decay_continuous", "synth_release", "synth_sustain", "synth_thermal_warn",
     "synth_thermal_crit", "synth_thermal_rth", "synth_thermal_cth", "synth_impact_gain",
@@ -68,6 +68,51 @@ for key in settings:
     if key not in provider: errors.append(f"setting missing from provider: {key}")
     consumer = proxy if key == "force_default_amplitude" else engine
     if key not in consumer: errors.append(f"setting missing runtime consumer: {key}")
+
+# Every fingerprint ID emitted by RootHardwareProbe must resolve to a persisted profile.
+probe = (JAVA / "com/mouya/musichaptics/RootHardwareProbe.kt").read_text(encoding="utf-8")
+probe_ids = set(re.findall(r'return "([A-Z0-9_]+)"', probe)) - {"DEFAULT"}
+profile_router = profile_text[profile_text.find("when (rootProfileId)"):profile_text.find("val model = Build.MODEL")]
+router_ids = set(re.findall(r'"([A-Z0-9_]+)"\s*->\s*return DeviceProfile\.', profile_router))
+for name in sorted(probe_ids - router_ids):
+    errors.append(f"root hardware profile has no persisted-ID route: {name}")
+
+# The audio ingress is freshness-first: short chunks and bounded pending latency.
+ingress = (JAVA / "com/mouya/musichaptics/audio/AudioIngress.kt").read_text(encoding="utf-8")
+if "MAX_BATCH_FRAMES = 1024" not in ingress or "MAX_BATCH_DURATION_NS = 22_000_000L" not in ingress:
+    errors.append("audio ingress does not bound batches by frame count and duration")
+if "batchFrameLimit(sampleRateHz)" not in ingress:
+    errors.append("audio ingress batch size is not scaled for low source sample rates")
+if "MAX_UNKNOWN_PENDING_BATCHES = 4" not in ingress: errors.append("audio ingress unknown-timestamp latency budget is missing")
+if "MAX_STALE_LATENESS_NS = 150_000_000L" not in ingress: errors.append("audio ingress stale-frame deadline is missing")
+if "discardStaleBacklog" not in ingress: errors.append("audio ingress stale backlog trimming is missing")
+if "slot.discontinuityBefore = producerGapPending" not in ingress:
+    errors.append("overflow discontinuity is not attached to the first post-gap PCM slot")
+if "nativeBridge.notifyAudioDiscontinuity()" not in ingress:
+    errors.append("audio ingress does not reset analyser history after a gap")
+
+# A 1024-frame ingress batch must be fully consumed by the 256-frame C++ fallback.
+if "for (int offset = 0; offset < size; offset += 256)" not in cpp_text or "inputPtr + offset" not in cpp_text:
+    errors.append("C++ analyser fallback may truncate batches larger than 256 frames")
+if "nativeNotifyAudioDiscontinuity" not in cpp_text:
+    errors.append("native discontinuity JNI bridge is missing")
+if "resetAnalysisAfterGap" not in cpp_text:
+    errors.append("C++ analysis history reset is missing")
+engine_header = (CPP / "haptic" / "HapticEngine.hpp").read_text(encoding="utf-8")
+if "retainedCoilTemp" not in engine_header or "retainedMagnetTemp" not in engine_header:
+    errors.append("C++ gap reset may incorrectly clear the software thermal estimate")
+if "sampleRateHz.coerceIn(8000, 384000)" not in ingress:
+    errors.append("audio ingress audible-time conversion does not use the same clamped sample rate as DSP")
+if '"synth_rate_hz"' in kt_text.replace('remove("synth_rate_hz")', ''):
+    errors.append("no-op synthesis-rate setting remains in runtime source")
+if "isAppearanceLightStatusBars = !darkTheme" not in dash or "isAppearanceLightNavigationBars = !darkTheme" not in dash:
+    errors.append("transparent system bars are not theme-aware")
+if "delay(180)" not in dash or "delay(160)" not in dash:
+    errors.append("settings persistence/refresh debounce is missing")
+if ".height(48.dp)" not in dash:
+    errors.append("slider touch target is below the 48 dp accessibility target")
+if "private fun AdvancedSettingsSection" not in dash or dash.count("AdvancedSettingsSection(") < 5:
+    errors.append("advanced controls are not grouped into expandable sections")
 
 # Per-app settings must share keys with the engine.
 scoped = dash[dash.find("private fun ScopedAppSettings"):]
@@ -182,6 +227,17 @@ for name, desc in re.findall(r'GetMethodID\([^,]+,\s*"(\w+)",\s*"([^"]+)"\)', _c
     ret, params = _java_sig(desc)
     if f"{ret} {name}({params});" not in _pro:
         errors.append(f"proguard-rules.pro lacks a keep rule for JNI callback: {ret} {name}({params});")
+
+# Upstream AndroidLiquidGlass 2.0.2 source fixes kept on the current toolchain.
+glass_runtime = (ROOT / "liquidglass/src/main/kotlin/com/kyant/backdrop/RuntimeShader.kt").read_text(encoding="utf-8")
+glass_shaders = (ROOT / "liquidglass/src/main/kotlin/com/kyant/backdrop/internal/Shaders.kt").read_text(encoding="utf-8")
+if "toColorLong()" not in glass_runtime or "toArgb()" in glass_runtime:
+    errors.append("LiquidGlass RuntimeShader does not preserve extended-sRGB color uniforms")
+if "radiusAt(float2 centeredCoord" not in glass_shaders or glass_shaders.count("radiusAt(centeredCoord, cornerRadii)") != 4:
+    errors.append("LiquidGlass per-corner refraction coordinates are not consistently centered")
+glass_paint = (ROOT / "liquidglass/src/main/kotlin/com/kyant/backdrop/internal/Paint.kt").read_text(encoding="utf-8")
+if "nativePaint" not in glass_paint or "asFrameworkPaint" in glass_paint:
+    errors.append("LiquidGlass Paint integration still uses the deprecated framework-paint accessor")
 
 if errors:
     print("repository check failed")

@@ -229,15 +229,28 @@ for name, desc in re.findall(r'GetMethodID\([^,]+,\s*"(\w+)",\s*"([^"]+)"\)', _c
         errors.append(f"proguard-rules.pro lacks a keep rule for JNI callback: {ret} {name}({params});")
 
 # Upstream AndroidLiquidGlass 2.0.2 source fixes kept on the current toolchain.
+#
+# The per-corner refraction SDF fix is pure AGSL text and applies unchanged.
+# The Paint/color-uniform migration does NOT: upstream targets Compose
+# Multiplatform, which exposes `Paint.nativePaint` and `Color.toColorLong()`.
+# AndroidX Compose ui-graphics has neither -- `nativePaint` is internal to the
+# module and `toColorLong` does not exist at all (checked against the 1.7.8 and
+# 1.8.2 AARs), so copying that line breaks :liquidglass:compileDebugKotlin.
+# This project keeps the Android/Compose toolchain, so the portable spellings
+# (`asFrameworkPaint()` / `toArgb()`) are the correct form here.
 glass_runtime = (ROOT / "liquidglass/src/main/kotlin/com/kyant/backdrop/RuntimeShader.kt").read_text(encoding="utf-8")
 glass_shaders = (ROOT / "liquidglass/src/main/kotlin/com/kyant/backdrop/internal/Shaders.kt").read_text(encoding="utf-8")
-if "toColorLong()" not in glass_runtime or "toArgb()" in glass_runtime:
-    errors.append("LiquidGlass RuntimeShader does not preserve extended-sRGB color uniforms")
+if "toColorLong" in glass_runtime:
+    errors.append("LiquidGlass RuntimeShader uses Color.toColorLong(), absent from AndroidX Compose")
+if "color.toArgb()" not in glass_runtime:
+    errors.append("LiquidGlass RuntimeShader lost its AndroidX-compatible color uniform")
 if "radiusAt(float2 centeredCoord" not in glass_shaders or glass_shaders.count("radiusAt(centeredCoord, cornerRadii)") != 4:
     errors.append("LiquidGlass per-corner refraction coordinates are not consistently centered")
 glass_paint = (ROOT / "liquidglass/src/main/kotlin/com/kyant/backdrop/internal/Paint.kt").read_text(encoding="utf-8")
-if "nativePaint" not in glass_paint or "asFrameworkPaint" in glass_paint:
-    errors.append("LiquidGlass Paint integration still uses the deprecated framework-paint accessor")
+if "nativePaint" in glass_paint:
+    errors.append("LiquidGlass Paint uses Paint.nativePaint, internal to AndroidX Compose ui-graphics")
+if "asFrameworkPaint()" not in glass_paint:
+    errors.append("LiquidGlass Paint lost its AndroidX-compatible framework-paint accessor")
 
 if errors:
     print("repository check failed")

@@ -372,7 +372,10 @@ fun IOSSettingSliderRow(
                 .semantics {
                     contentDescription = label
                     stateDescription = if (unit == "ms") "${value.roundToInt()} $unit" else "${String.format(Locale.ROOT, "%.1f", value)} $unit"
-                    role = Role.Slider
+                    // Compose's Role enum has no Slider constant (only Button,
+                    // Checkbox, DropdownList, Image, RadioButton, Switch, Tab), so
+                    // the adjustable-range semantics below are what actually mark
+                    // this node as a slider to accessibility services.
                     progressBarRangeInfo = ProgressBarRangeInfo(value.coerceIn(range), range)
                     setProgress { requested ->
                         onValueChange(normalizeValue(requested))

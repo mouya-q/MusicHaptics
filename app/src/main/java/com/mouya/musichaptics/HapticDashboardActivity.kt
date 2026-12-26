@@ -155,8 +155,6 @@ fun Modifier.liquidGlass(corner: Dp = 22.dp): Modifier {
                 lens(8f, 18f, depthEffect = true, chromaticAberration = false)
             },
             highlight = { Highlight.Default },
-            // A soft, tight shadow. The previous 22 dp / 0.42 alpha drop shadow read as a dark
-            // halo around every card, and doubled up wherever glass sat on glass.
             shadow = { Shadow(radius = 16.dp, alpha = glassShadowAlpha) },
             onDrawSurface = {
                 drawRoundRect(glass, cornerRadius = CornerRadius(corner.toPx()))
@@ -167,11 +165,7 @@ fun Modifier.liquidGlass(corner: Dp = 22.dp): Modifier {
     }
 }
 
-/**
- * Surface for modal sheets and dialogs. It is opaque on purpose: the glass effect samples whatever is
- * behind it, and over a dimmed page that showed through as ghost text and a heavy halo. One soft
- * shadow and a hairline edge give the lift without either.
- */
+/** Opaque surface for modal sheets and dialogs. */
 @Composable
 private fun Modifier.sheetSurface(corner: Dp = 28.dp): Modifier {
     val shape = RoundedCornerShape(corner)
@@ -499,8 +493,7 @@ class HapticDashboardActivity : ComponentActivity() {
         WindowCompat.setDecorFitsSystemWindows(window, false)
         window.statusBarColor = android.graphics.Color.TRANSPARENT
         window.navigationBarColor = android.graphics.Color.TRANSPARENT
-        // Appearance flags are set from the active Compose theme below so the
-        // transparent system bars remain legible in both light and dark mode.
+        // System-bar appearance follows the active Compose theme.
 
         val logFilter = IntentFilter(LogBroadcaster.ACTION_LOG)
         if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU)
@@ -508,8 +501,7 @@ class HapticDashboardActivity : ComponentActivity() {
         else
             registerReceiver(logReceiver, logFilter)
 
-        // Start foreground keepalive service. Best effort by design: a rejection
-        // here must not take the Dashboard down with it (see HapticForegroundService).
+        // A keepalive failure must not prevent the dashboard from opening.
         runCatching { HapticForegroundService.start(this) }
             .onFailure { Log.w("HapticDashboard", "Keepalive start failed", it) }
 
@@ -557,10 +549,7 @@ fun HapticDashboard() {
     var showAdvancedSettings by remember { mutableStateOf(false) }
     
     
-    // Do not infer DEFAULT_AMPLITUDE mode from a marketing model/device codename.
-    // The HAL capability is queried at runtime by VibrateProxy; this compatibility
-    // mode remains an explicit user override instead of silently disabling the
-    // amplitude envelope on devices that can control it.
+    // Query HAL amplitude support at runtime; this setting remains a user override.
     var isForceDefaultAmpActive by remember {
         mutableStateOf(prefs.getBoolean("force_default_amplitude", false))
     }
@@ -1311,8 +1300,7 @@ fun IOSHardwareProfileCard(
         }.getOrDefault(false)
     }
     val hardwareHaptic = remember(hwContext) { HapticFeedbackEngine.create(hwContext) }
-    // Root is an optional enhancement, not a requirement for Android's
-    // framework vibrator path. Keep the non-root state neutral rather than red.
+    // Root is required only for the direct-drive output path.
     val statusColor = if (rootVerified) IOSColors.green else IOSColors.blue
     val statusText = when {
         rootVerified && fingerprint.isNotBlank() -> "Root 已验证 · 板级信息已读取"
@@ -1720,21 +1708,21 @@ private data class ScopedApp(val packageName: String, val label: String)
 @Composable
 private fun ScopedAppsRestartDialog(show: Boolean, onDismiss: () -> Unit, onConfirm: (List<String>) -> Unit) {
     val context = LocalContext.current
-    val scopedPackages = remember { listOf(
-        "tv.danmaku.bili", "com.kugou.android", "com.kugou.android.lite", "cn.kuwo.player",
-        "com.md3music.md3music", "com.netease.cloudmusic", "com.tencent.qqmusic",
-        "com.ss.android.ugc.aweme", "com.smile.gifmaker", "fm.xiami.main", "cmccwm.mobilemusic",
-        "com.luna.music", "com.spotify.music", "com.google.android.apps.youtube.music"
-    ) }
-    val apps = remember {
-        scopedPackages.mapNotNull { pkg ->
-            try {
-                val info = context.packageManager.getApplicationInfo(pkg, 0)
-                ScopedApp(pkg, context.packageManager.getApplicationLabel(info).toString())
-            } catch (_: Exception) { null }
-        }
+    val scopedPackages = LsposedScopeState.packages.value
+    val apps = remember(scopedPackages) {
+        scopedPackages.orEmpty()
+            .filterNot(LsposedScopeState::isFramework)
+            .distinct()
+            .mapNotNull { pkg ->
+                try {
+                    val info = context.packageManager.getApplicationInfo(pkg, 0)
+                    ScopedApp(pkg, context.packageManager.getApplicationLabel(info).toString())
+                } catch (_: Exception) { null }
+            }
     }
-    val selected = remember { mutableStateListOf<String>().apply { addAll(apps.map { it.packageName }) } }
+    val selected = remember(apps) {
+        mutableStateListOf<String>().apply { addAll(apps.map { it.packageName }) }
+    }
     val haptic = remember { HapticFeedbackEngine.create(context) }
     val reducedMotion = LocalPrefersReducedMotion.current
 
@@ -1804,7 +1792,11 @@ private fun ScopedAppsRestartDialog(show: Boolean, onDismiss: () -> Unit, onConf
                         .verticalScroll(rememberScrollState()),
                     verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    if (apps.isEmpty()) Text(stringResource(R.string.no_scope_apps), color = textSecondary())
+                    if (scopedPackages == null) {
+                        Text("无法读取 LSPosed 作用域", color = textSecondary())
+                    } else if (apps.isEmpty()) {
+                        Text(stringResource(R.string.no_scope_apps), color = textSecondary())
+                    }
                     apps.forEach { app ->
                         
                         
@@ -1873,8 +1865,7 @@ private fun ScopedAppsRestartDialog(show: Boolean, onDismiss: () -> Unit, onConf
 }
 
 private fun forceStopSelectedAppsWithRoot(packages: List<String>): Boolean {
-    // Package names reach a root shell: accept only well-formed ones (scope entries now
-    // come from LSPosed's database as well) and never the framework pseudo-packages.
+    // Validate package names before passing them to the root shell.
     val safe = packages.filter {
         Regex("^[A-Za-z0-9_]+(\\.[A-Za-z0-9_]+)+$").matches(it) && !LsposedScopeState.isFramework(it)
     }

@@ -236,14 +236,7 @@ class HookCoordinator(
                         state.pendingByteSnapshot = null
                         return
                     }
-                    // Snapshot the ByteBuffer *before* write() consumes it.
-                    //
-                    // AudioTrack.write advances the buffer position past the
-                    // consumed region, so reading it afterwards yields
-                    // remaining()==0 and an empty snapshot. That silent empty
-                    // copy is why PCM never reached the DSP even though
-                    // "AudioTrack.write result=..." was logged: the hook fired,
-                    // but every sample was discarded before hand-off.
+                    // Snapshot before write() advances the buffer position.
                     state.initialByteBufferPosition = input.position()
                     state.pendingByteSnapshot = try {
                         val dup = input.duplicate()
@@ -265,9 +258,7 @@ class HookCoordinator(
                     state.lastWriteBytes = result
                     lastAudioWriteAtMs = now
 
-                    // Account for this write and pick up the audible-time anchor sampled when
-                    // write() was entered (see TrackRegistry.anchorBeforeWrite). Done here, before
-                    // any early return, so the frame counter never drifts.
+                    // Commit the accepted frames before any early return.
                     val writtenFrames = when (param.args.firstOrNull()) {
                         is FloatArray, is ShortArray -> result / state.channels.coerceAtLeast(1)
                         is ByteArray, is ByteBuffer -> {
@@ -285,8 +276,7 @@ class HookCoordinator(
                     }
                     val audibleNs = runCatching { tracks.commitWrite(state, writtenFrames) }
                         .getOrDefault(0L)
-                    // P1: never run DSP on the host audio thread. Snapshot args
-                    // and hand off to the Hook HandlerThread; AudioIngress queues.
+                    // Process the snapshot on the hook worker, not the audio thread.
                     val snapshot: Any? = when (val input = param.args.firstOrNull()) {
                         is ShortArray -> input.clone()
                         is FloatArray -> input.clone()
@@ -410,13 +400,8 @@ class HookCoordinator(
         }
         hook("pause") { track, state ->
             state.playing = false
-            // Pause is not proof of silence: players routinely pause()/flush()
-            // the AudioTrack while re-buffering, seeking, or swapping tracks, and
-            // reporting every one of those as a playback pause latched the engine
-            // into "[PLAYBACK TRULY PAUSED]" while music was still audible (the
-            // v5.5.0 trace shows six consecutive pause reports). Only report when
-            // no other track keeps playing AND the PCM stream has actually gone
-            // quiet, which markCandidateStopped verifies before latching.
+            // Players may pause a track while buffering, seeking or switching tracks.
+            // Pause the engine only after all tracks stop and PCM writes have stalled.
             if (tracks.isOnlyTrackStopped(track) && audioWritesHaveStalled()) {
                 handler.post { engineOrNull()?.onPlaybackPaused() }
             }
@@ -429,8 +414,7 @@ class HookCoordinator(
         }
         hook("flush") { _, state ->
             state.lastPcmAtMs = 0L
-            // flush() rebases the track's frame counters and discards queued audio:
-            // restart our written-frame count and drop haptics scheduled for it.
+            // flush() discards queued audio and resets the track frame counter.
             state.writtenFrames = 0L
             handler.post { engineOrNull()?.onTrackFlushed() }
         }
@@ -438,8 +422,7 @@ class HookCoordinator(
             tracks.remove(track)
             handler.post {
                 if (engineOrNull() != null && !audioWritesHaveStalled()) {
-                    // Another AudioTrack is still writing: this release was a
-                    // track swap, not a real stop.
+                    // Another AudioTrack is still active.
                     return@post
                 }
                 engineOrNull()?.onPlaybackPaused()
@@ -447,22 +430,10 @@ class HookCoordinator(
         }
     }
 
-    /**
-     * Whether PCM writes have actually stopped, as opposed to a lifecycle event
-     * having been reported on a track whose audio is still audible.
-     *
-     * [lastAudioWriteAtMs] is updated by the AudioTrack.write hook on every
-     * successful write, so a recent timestamp means audio is still flowing and
-     * any pause/stop/release arriving now is a transient (re-buffer, seek,
-     * track swap) rather than a user-visible stop.
-     */
+    /** Returns true after PCM writes have stopped for the release window. */
     private fun audioWritesHaveStalled(): Boolean {
         val last = lastAudioWriteAtMs
-        // 0 means "no write has been observed since the coordinator started".
-        // Treating that as "stalled" made the very first pause/stop/release of
-        // a session latch the engine off before any audio had been analysed --
-        // visible in the trace as a burst of pause reports right after the
-        // AudioTrack was rebuilt at a new sample rate. Unknown is not stopped.
+        // No write timestamp is not evidence that playback has stopped.
         if (last == 0L) return false
         return SystemClock.elapsedRealtime() - last > RELEASE_PAUSE_MS
     }
@@ -568,10 +539,7 @@ class HookCoordinator(
         val intType = Int::class.javaPrimitiveType
         val longType = Long::class.javaPrimitiveType
         val first = params[0]
-        // Android 12+ adds write(ByteBuffer, int, int, long) where the last
-        // argument is a timestamp in nanoseconds. The previous filter only
-        // accepted Int-typed trailing parameters, so every modern write call
-        // was silently skipped and PCM never reached the DSP.
+        // Android 12+ write overloads may include a trailing timestamp.
         val rest = params.drop(1)
         val intsOrLongs = rest.all { it == intType || it == Int::class.java ||
             it == longType || it == Long::class.java }

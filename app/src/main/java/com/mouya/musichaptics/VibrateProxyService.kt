@@ -23,7 +23,7 @@ class VibrateProxyService : Service() {
 
         const val CODE_PERFORM_COMPOSITION = 6
 
-        // P0 hardening: IPC input bounds to prevent DoS via huge parcels.
+        // Bound IPC payload sizes before processing actuator commands.
         private const val MAX_WAVEFORM_SEGMENTS = 32
         private const val MAX_WAVEFORM_SEGMENT_MS = 250L
         private const val MAX_WAVEFORM_TOTAL_MS = 1000L
@@ -75,9 +75,7 @@ class VibrateProxyService : Service() {
     private val binder = object : Binder() {
         override fun onTransact(code: Int, data: Parcel, reply: Parcel?, flags: Int): Boolean {
             try {
-                // P0: exported service must not serve arbitrary callers.
-                // CODE_HAS_VIBRATOR stays open for capability probe; all
-                // actuating codes require LSPosed-scope authorization + rate-limit.
+                // Capability probes are public. Actuator commands require an authorized caller and rate limit.
                 if (code != CODE_HAS_VIBRATOR) {
                     if (!isCallerAllowed()) {
                         Log.w(TAG, "Rejected IPC code=$code uid=${Binder.getCallingUid()}")

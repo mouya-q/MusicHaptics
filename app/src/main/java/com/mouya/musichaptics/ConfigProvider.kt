@@ -50,9 +50,7 @@ class ConfigProvider : ContentProvider() {
         val moduleCaller = isModuleCaller(caller)
         if (!moduleCaller) {
             if (caller != targetPackage) return null
-            // A package may ask for its settings only while it is in this module's
-            // actual LSPosed scope. A null database read is treated as unavailable,
-            // not as an empty scope.
+            // Only packages in the active LSPosed scope may read their settings.
             if (LspScopeReader.contains(ctx, targetPackage) != true) return null
         }
 

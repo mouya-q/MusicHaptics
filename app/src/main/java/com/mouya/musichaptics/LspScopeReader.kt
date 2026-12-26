@@ -7,17 +7,7 @@ import android.util.Log
 import java.io.File
 import java.util.concurrent.TimeUnit
 
-/**
- * Reads this module's scope straight from LSPosed's configuration database.
- *
- * The libxposed service API (see [LsposedScopeState]) only reaches modules that
- * use the modern API. The database path keeps legacy modules on the exact active
- * scope without substituting a recommended-app list when the real scope is unavailable.
- *
- * The database lives under /data/adb and is root-only, so it is copied into the
- * app cache with `su` and opened there, read-only in effect. Tables used:
- * `modules(mid, module_pkg_name, ...)` and `scope(mid, app_pkg_name, user_id)`.
- */
+/** Reads the module's active package scope from the LSPosed database. */
 object LspScopeReader {
     private const val TAG = "LspScopeReader"
     private val DB_DIRS = listOf("/data/adb/lspd/config", "/data/adb/lspd")
@@ -27,7 +17,7 @@ object LspScopeReader {
     @Volatile private var cachedPackages: Set<String>? = null
     @Volatile private var cachedAtMs = 0L
 
-    /** Returns null when the database cannot be read; never confuses failure with empty scope. */
+    /** Returns null when the scope database cannot be read. */
     fun contains(context: Context, packageName: String): Boolean? {
         val now = SystemClock.elapsedRealtime()
         val snapshot = cachedPackages

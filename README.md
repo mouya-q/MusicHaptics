@@ -1,7 +1,3 @@
-<p align="center">
-  <img alt="MusicHapticsX" width="120">
-</p>
-
 <h1 align="center">MusicHapticsX</h1>
 
 <p align="center">

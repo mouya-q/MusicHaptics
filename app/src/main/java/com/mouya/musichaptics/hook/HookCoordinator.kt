@@ -11,7 +11,6 @@ import android.os.SystemClock
 import android.util.Log
 import com.mouya.musichaptics.HapticEngine
 import com.mouya.musichaptics.LogBroadcaster
-import com.mouya.musichaptics.WhitelistManager
 import de.robv.android.xposed.XC_MethodHook
 import de.robv.android.xposed.XposedBridge
 import de.robv.android.xposed.XposedHelpers
@@ -26,7 +25,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 class HookCoordinator(
     private val contextProvider: () -> Context?,
     private val targetPackage: String,
-    private val whitelist: WhitelistManager
+    private val targetProcess: String
 ) {
     companion object {
         private const val TAG = "MusicHapticsX-Hook"
@@ -45,19 +44,6 @@ class HookCoordinator(
     @Volatile private var engine: HapticEngine? = null
     @Volatile private var attachedContext: Context? = null
     private val engineLock = Any()
-    @Volatile private var packageAllowed = false
-
-    private val whitelistRefresh = object : Runnable {
-        override fun run() {
-            val wasAllowed = packageAllowed
-            val allowed = whitelist.isPackageAllowed(targetPackage)
-            packageAllowed = allowed
-            if (wasAllowed && !allowed) {
-                handler.post { engineOrNull()?.onPlaybackPaused() }
-            }
-            if (thread.isAlive) handler.postDelayed(this, 1000L)
-        }
-    }
     private var visualizer: Visualizer? = null
     private var lastAudioWriteAtMs = 0L
     private var lastWriteLogAtMs = 0L
@@ -66,10 +52,6 @@ class HookCoordinator(
 
     fun install(lpparam: LoadPackageParam) {
         if (lpparam.packageName != targetPackage) return
-        if (!whitelist.isPackageAllowed(targetPackage)) {
-            Log.i(TAG, "[$targetPackage] skipped by whitelist")
-            return
-        }
         if (!installed.compareAndSet(false, true)) return
         synchronized(installedClassLoaders) {
             if (installedClassLoaders.containsKey(lpparam.classLoader)) {
@@ -81,13 +63,11 @@ class HookCoordinator(
 
         thread.start()
         handler = Handler(thread.looper)
-        packageAllowed = true
 
         hookApplicationAttach(lpparam.classLoader)
         hookAudioTrack(lpparam.classLoader)
         hookMediaPlayers(lpparam.classLoader)
         handler.post { initializeEngine() }
-        handler.post(whitelistRefresh)
 
         
         
@@ -106,7 +86,7 @@ class HookCoordinator(
             engine?.let { return it }
             val context = attachedContext ?: contextProvider() ?: return null
             return try {
-                HapticEngine(context.applicationContext, HookConfigPreferences(context.applicationContext, targetPackage), targetPackage)
+                HapticEngine(context.applicationContext, HookConfigPreferences(context.applicationContext, targetPackage, targetProcess), targetPackage)
                     .also { engine = it }
             } catch (t: Throwable) {
                 Log.e(TAG, "Engine init failed for $targetPackage", t)
@@ -305,7 +285,6 @@ class HookCoordinator(
                     }
                     val audibleNs = runCatching { tracks.commitWrite(state, writtenFrames) }
                         .getOrDefault(0L)
-                    if (!packageAllowed) return
                     // P1: never run DSP on the host audio thread. Snapshot args
                     // and hand off to the Hook HandlerThread; AudioIngress queues.
                     val snapshot: Any? = when (val input = param.args.firstOrNull()) {
@@ -580,7 +559,6 @@ class HookCoordinator(
         visualizer = null
         engine?.release()
         engine = null
-        runCatching { handler.removeCallbacks(whitelistRefresh) }
         runCatching { thread.quitSafely() }
     }
 

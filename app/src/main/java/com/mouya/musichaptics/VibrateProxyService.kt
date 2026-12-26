@@ -42,15 +42,14 @@ class VibrateProxyService : Service() {
     }
 
     private fun isCallerAllowed(): Boolean {
-        // Only the module itself or a whitelisted audio app may drive vibration.
+        // Only the module itself or an app in this module's LSPosed scope may drive vibration.
         // Binder.getCallingUid() resolves to the real caller even when exported=true.
         return try {
             val uid = Binder.getCallingUid()
             if (uid == android.os.Process.myUid()) return true
             val pm = packageManager
             val pkgs = pm.getPackagesForUid(uid) ?: return false
-            val wm = WhitelistManager()
-            pkgs.any { it == BuildConfig.APPLICATION_ID || wm.isPackageAllowed(it) }
+            pkgs.any { it == BuildConfig.APPLICATION_ID || LspScopeReader.contains(this, it) == true }
         } catch (_: Exception) {
             false
         }
@@ -78,7 +77,7 @@ class VibrateProxyService : Service() {
             try {
                 // P0: exported service must not serve arbitrary callers.
                 // CODE_HAS_VIBRATOR stays open for capability probe; all
-                // actuating codes require whitelist + rate-limit.
+                // actuating codes require LSPosed-scope authorization + rate-limit.
                 if (code != CODE_HAS_VIBRATOR) {
                     if (!isCallerAllowed()) {
                         Log.w(TAG, "Rejected IPC code=$code uid=${Binder.getCallingUid()}")

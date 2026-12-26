@@ -2,6 +2,7 @@ package com.mouya.musichaptics
 
 import android.content.Context
 import android.database.sqlite.SQLiteDatabase
+import android.os.SystemClock
 import android.util.Log
 import java.io.File
 import java.util.concurrent.TimeUnit
@@ -23,6 +24,35 @@ object LspScopeReader {
     private const val TAG = "LspScopeReader"
     private val DB_DIRS = listOf("/data/adb/lspd/config", "/data/adb/lspd")
     private const val DB_NAME = "modules_config.db"
+    private const val CACHE_TTL_MS = 10_000L
+
+    @Volatile private var cachedPackages: Set<String>? = null
+    @Volatile private var cachedAtMs = 0L
+
+    /** Returns null when the database cannot be read; never confuses failure with empty scope. */
+    fun contains(context: Context, packageName: String): Boolean? {
+        val now = SystemClock.elapsedRealtime()
+        val snapshot = cachedPackages
+        if (snapshot != null && now - cachedAtMs < CACHE_TTL_MS) return packageName in snapshot
+        synchronized(this) {
+            val current = cachedPackages
+            val currentTime = SystemClock.elapsedRealtime()
+            if (current != null && currentTime - cachedAtMs < CACHE_TTL_MS) {
+                return packageName in current
+            }
+            val names = read(context) ?: return null
+            cachedPackages = names.toSet()
+            cachedAtMs = currentTime
+            return packageName in names
+        }
+    }
+
+    fun invalidateCache() {
+        synchronized(this) {
+            cachedPackages = null
+            cachedAtMs = 0L
+        }
+    }
 
     /** Package names in this module's scope, or null when it cannot be read. */
     fun read(context: Context): List<String>? {

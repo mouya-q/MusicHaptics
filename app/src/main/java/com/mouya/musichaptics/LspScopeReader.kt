@@ -52,6 +52,91 @@ object LspScopeReader {
     private fun shellQuote(value: String): String =
         "'" + value.replace("'", "'\\''") + "'"
 
+    internal data class ScopeQueryPlan(
+        val sql: String,
+        val arguments: Array<String>
+    )
+
+    private val appPackageColumns = listOf(
+        "app_pkg_name", "target_pkg_name", "target_package", "app_package_name",
+        "application_package", "package_name", "package", "packagename", "apppackagename"
+    )
+    private val directModuleColumns = listOf(
+        "module_pkg_name", "module_package_name", "module_package", "module_name", "module"
+    )
+    private val scopeModuleIdColumns = listOf("mid", "module_id", "moduleid", "module_mid", "module_row_id")
+    private val modulesIdColumns = listOf("mid", "id", "_id", "module_id", "moduleid")
+    private val modulesPackageColumns = listOf(
+        "module_pkg_name", "module_package_name", "package_name", "package", "packagename"
+    )
+
+    internal fun buildScopeQuery(
+        tables: Map<String, Set<String>>,
+        modulePackage: String
+    ): ScopeQueryPlan? {
+        fun findTable(vararg candidates: String): String? =
+            candidates.firstNotNullOfOrNull { candidate ->
+                tables.keys.firstOrNull { it.equals(candidate, ignoreCase = true) }
+            }
+
+        fun findColumn(columns: Set<String>, candidates: List<String>): String? =
+            candidates.firstNotNullOfOrNull { candidate ->
+                columns.firstOrNull { it.equals(candidate, ignoreCase = true) }
+            }
+
+        fun quote(identifier: String): String =
+            "\"" + identifier.replace("\"", "\"\"") + "\""
+
+        val scopeTable = findTable("scope", "scopes", "module_scope", "module_scopes") ?: return null
+        val scopeColumns = tables[scopeTable].orEmpty()
+        val appColumn = findColumn(scopeColumns, appPackageColumns) ?: return null
+        val directModuleColumn = findColumn(scopeColumns, directModuleColumns)
+
+        if (directModuleColumn != null) {
+            val sql = "SELECT DISTINCT s." + quote(appColumn) + " FROM " +
+                quote(scopeTable) + " s WHERE s." + quote(directModuleColumn) + " = ?"
+            return ScopeQueryPlan(sql, arrayOf(modulePackage))
+        }
+
+        val modulesTable = findTable("modules", "module") ?: return null
+        val modulesColumns = tables[modulesTable].orEmpty()
+        val scopeId = findColumn(scopeColumns, scopeModuleIdColumns) ?: return null
+        val moduleId = findColumn(modulesColumns, modulesIdColumns) ?: return null
+        val modulesPackage = findColumn(modulesColumns, modulesPackageColumns) ?: return null
+        val sql = "SELECT DISTINCT s." + quote(appColumn) + " FROM " +
+            quote(scopeTable) + " s JOIN " + quote(modulesTable) + " m ON s." +
+            quote(scopeId) + " = m." + quote(moduleId) +
+            " WHERE m." + quote(modulesPackage) + " = ?"
+        return ScopeQueryPlan(sql, arrayOf(modulePackage))
+    }
+
+    private fun readSchema(database: SQLiteDatabase): Map<String, Set<String>> {
+        val tables = LinkedHashMap<String, Set<String>>()
+        database.rawQuery(
+            "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'",
+            null
+        ).use { cursor ->
+            while (cursor.moveToNext()) {
+                val table = cursor.getString(0) ?: continue
+                val escaped = table.replace("\"", "\"\"")
+                val columns = LinkedHashSet<String>()
+                database.rawQuery("PRAGMA table_info(\"" + escaped + "\")", null).use { info ->
+                    val nameIndex = info.getColumnIndex("name")
+                    while (info.moveToNext()) {
+                        if (nameIndex >= 0) info.getString(nameIndex)?.let(columns::add)
+                    }
+                }
+                tables[table] = columns
+            }
+        }
+        return tables
+    }
+
+    private fun describeSchema(tables: Map<String, Set<String>>): String =
+        tables.entries.joinToString("; ") { entry ->
+            entry.key + "[" + entry.value.joinToString(",") + "]"
+        }.take(420)
+
     /** Returns null when the database cannot be read. */
     fun contains(context: Context, packageName: String): Boolean? {
         val now = SystemClock.elapsedRealtime()
@@ -117,12 +202,11 @@ object LspScopeReader {
                 null,
                 SQLiteDatabase.OPEN_READWRITE or SQLiteDatabase.NO_LOCALIZED_COLLATORS
             ).use { database ->
+                val schema = readSchema(database)
+                val query = buildScopeQuery(schema, context.packageName)
+                    ?: return fail("Unsupported LSPosed database schema: " + describeSchema(schema))
                 val names = LinkedHashSet<String>()
-                database.rawQuery(
-                    "SELECT DISTINCT s.app_pkg_name FROM scope s " +
-                        "JOIN modules m ON s.mid = m.mid WHERE m.module_pkg_name = ?",
-                    arrayOf(context.packageName)
-                ).use { cursor ->
+                database.rawQuery(query.sql, query.arguments).use { cursor ->
                     while (cursor.moveToNext()) {
                         cursor.getString(0)?.trim()?.takeIf { it.isNotEmpty() }?.let(names::add)
                     }

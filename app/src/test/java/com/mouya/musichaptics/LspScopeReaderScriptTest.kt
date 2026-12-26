@@ -16,6 +16,54 @@ class LspScopeReaderScriptTest {
     }
 
     @Test
+    fun standardLsposedSchemaUsesModuleIdJoin() {
+        val plan = LspScopeReader.buildScopeQuery(
+            mapOf(
+                "modules" to setOf("mid", "module_pkg_name", "apk_path"),
+                "scope" to setOf("mid", "app_pkg_name", "user_id")
+            ),
+            "com.mouya.musichaptics"
+        )
+
+        assertTrue(plan?.sql?.contains("s.\"mid\" = m.\"mid\"") == true)
+        assertTrue(plan?.sql?.contains("s.\"app_pkg_name\"") == true)
+    }
+
+    @Test
+    fun schemaWithDirectModulePackageDoesNotRequireModuleId() {
+        val plan = LspScopeReader.buildScopeQuery(
+            mapOf("scope" to setOf("module_pkg_name", "app_pkg_name", "user_id")),
+            "com.mouya.musichaptics"
+        )
+
+        assertTrue(plan?.sql?.contains("s.\"module_pkg_name\" = ?") == true)
+        assertFalse(plan?.sql?.contains("JOIN") == true)
+    }
+
+    @Test
+    fun schemaWithAlternateModuleIdUsesMatchingColumns() {
+        val plan = LspScopeReader.buildScopeQuery(
+            mapOf(
+                "modules" to setOf("id", "package_name"),
+                "scope" to setOf("module_id", "package_name", "user_id")
+            ),
+            "com.mouya.musichaptics"
+        )
+
+        assertTrue(plan?.sql?.contains("s.\"module_id\" = m.\"id\"") == true)
+    }
+
+    @Test
+    fun unsupportedSchemaReturnsNoQuery() {
+        val plan = LspScopeReader.buildScopeQuery(
+            mapOf("scope" to setOf("package_name", "user_id")),
+            "com.mouya.musichaptics"
+        )
+
+        assertFalse(plan != null)
+    }
+
+    @Test
     fun destinationPathIsShellEscaped() {
         val script = LspScopeReader.buildCopyScript("/tmp/cache'scope")
 

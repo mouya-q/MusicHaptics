@@ -1175,7 +1175,7 @@ private fun ScopedAppSettings(packageName: String, label: String, onBack: () -> 
     }
 
     LaunchedEffect(packageName, selectedProcess, enabled, amp, boost, syncMs, contrast) {
-        delay(140)
+        delay(160)
         runCatching { ConfigRefreshReceiver.sendRefresh(context, listOf(packageName)) }
             .onFailure { Log.w("HapticDashboard", "scoped refresh failed", it) }
     }

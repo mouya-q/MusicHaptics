@@ -62,7 +62,7 @@ HapticEngine
 - Android 9.0（API 28）或更新版本
 - ARM64 设备
 - LSPosed 或兼容 Xposed API 82+ 的框架
-- Root 权限由 LSPosed 提供；Root 直驱是可选输出路径
+- 已 Root 并安装 LSPosed 或兼容框架；Root 直驱是可选输出路径
 
 **步骤**
 

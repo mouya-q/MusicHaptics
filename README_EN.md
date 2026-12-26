@@ -62,7 +62,7 @@ The hook copies the required audio data and submits it to a worker thread. DSP a
 - Android 9.0 (API 28) or later
 - ARM64 device
 - LSPosed or a framework compatible with Xposed API 82+
-- Root access provided by the LSPosed setup; Root direct drive is an optional output path
+- Rooted device with LSPosed or a compatible framework installed; direct drive is optional
 
 **Steps**
 

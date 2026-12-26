@@ -155,8 +155,6 @@ fun Modifier.liquidGlass(corner: Dp = 22.dp): Modifier {
                 lens(8f, 18f, depthEffect = true, chromaticAberration = false)
             },
             highlight = { Highlight.Default },
-            // A soft, tight shadow. The previous 22 dp / 0.42 alpha drop shadow read as a dark
-            // halo around every card, and doubled up wherever glass sat on glass.
             shadow = { Shadow(radius = 16.dp, alpha = glassShadowAlpha) },
             onDrawSurface = {
                 drawRoundRect(glass, cornerRadius = CornerRadius(corner.toPx()))
@@ -167,11 +165,7 @@ fun Modifier.liquidGlass(corner: Dp = 22.dp): Modifier {
     }
 }
 
-/**
- * Surface for modal sheets and dialogs. It is opaque on purpose: the glass effect samples whatever is
- * behind it, and over a dimmed page that showed through as ghost text and a heavy halo. One soft
- * shadow and a hairline edge give the lift without either.
- */
+/** Opaque surface for modal sheets and dialogs. */
 @Composable
 private fun Modifier.sheetSurface(corner: Dp = 28.dp): Modifier {
     val shape = RoundedCornerShape(corner)
@@ -499,8 +493,7 @@ class HapticDashboardActivity : ComponentActivity() {
         WindowCompat.setDecorFitsSystemWindows(window, false)
         window.statusBarColor = android.graphics.Color.TRANSPARENT
         window.navigationBarColor = android.graphics.Color.TRANSPARENT
-        // Appearance flags are set from the active Compose theme below so the
-        // transparent system bars remain legible in both light and dark mode.
+        // System-bar appearance follows the active Compose theme.
 
         val logFilter = IntentFilter(LogBroadcaster.ACTION_LOG)
         if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU)
@@ -508,8 +501,7 @@ class HapticDashboardActivity : ComponentActivity() {
         else
             registerReceiver(logReceiver, logFilter)
 
-        // Start foreground keepalive service. Best effort by design: a rejection
-        // here must not take the Dashboard down with it (see HapticForegroundService).
+        // A keepalive failure must not prevent the dashboard from opening.
         runCatching { HapticForegroundService.start(this) }
             .onFailure { Log.w("HapticDashboard", "Keepalive start failed", it) }
 
@@ -557,10 +549,7 @@ fun HapticDashboard() {
     var showAdvancedSettings by remember { mutableStateOf(false) }
     
     
-    // Do not infer DEFAULT_AMPLITUDE mode from a marketing model/device codename.
-    // The HAL capability is queried at runtime by VibrateProxy; this compatibility
-    // mode remains an explicit user override instead of silently disabling the
-    // amplitude envelope on devices that can control it.
+    // Query HAL amplitude support at runtime; this setting remains a user override.
     var isForceDefaultAmpActive by remember {
         mutableStateOf(prefs.getBoolean("force_default_amplitude", false))
     }
@@ -651,16 +640,10 @@ LaunchedEffect(isMasterSwitchOn, selectedPreset, customAmplitude, customBassBoos
              putFloat("synth_master_gain", synthMasterGain)
          }.apply()
 
-         // P1: Deliver to whitelisted packages only; no global broadcast.
+         // Refresh only packages selected in LSPosed; no package-less broadcast.
          runCatching {
-             val wm = WhitelistManager()
-             val snap = wm.snapshot()
-             val targets = if (snap.mode == WhitelistManager.MODE_ALL) {
-                 LsposedScopeState.packages.value
-                     ?.filter { it != context.packageName && !LsposedScopeState.isFramework(it) }.orEmpty()
-             } else {
-                 snap.packages.toList()
-             }
+             val targets = LsposedScopeState.packages.value
+                 ?.filter { it != context.packageName && !LsposedScopeState.isFramework(it) }.orEmpty()
              ConfigRefreshReceiver.sendRefresh(context, targets)
          }.onFailure { Log.w("HapticDashboard", "refresh broadcast failed", it) }
      }
@@ -964,10 +947,7 @@ private fun LiquidGlassTabBar(
 private fun ScopedAppsScreen() {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val manager = remember { WhitelistManager() }
     var selected by rememberSaveable { mutableStateOf<String?>(null) }
-    var whitelistMode by remember { mutableStateOf(manager.getMode()) }
-    var enabledPackages by remember { mutableStateOf(manager.getWhitelist()) }
     var backProgress by remember { mutableFloatStateOf(0f) }
     var backFromLeft by remember { mutableStateOf(true) }
     PredictiveBackHandler(enabled = selected != null) { events ->
@@ -983,11 +963,11 @@ private fun ScopedAppsScreen() {
             throw cancelled
         }
     }
+
     val scopedPackages by LsposedScopeState.packages
     val scopeSource by LsposedScopeState.source
     val frameworkLabel = stringResource(R.string.scope_framework_label)
     val frameworkNote = stringResource(R.string.scope_framework_note)
-    val writeFailed = stringResource(R.string.whitelist_write_failed)
     var scopeRefreshing by remember { mutableStateOf(false) }
     val refreshScope: () -> Unit = {
         if (!scopeRefreshing) {
@@ -1000,8 +980,8 @@ private fun ScopedAppsScreen() {
             }
         }
     }
-    // Re-read the real scope whenever this tab opens: it may have changed in LSPosed.
     LaunchedEffect(Unit) { refreshScope() }
+
     val apps by produceState<List<LaunchableApp>>(emptyList(), scopedPackages, context, frameworkLabel) {
         value = withContext(Dispatchers.IO) {
             scopedPackages.orEmpty().filter { it != context.packageName }.map { packageName ->
@@ -1011,8 +991,6 @@ private fun ScopedAppsScreen() {
                     val info = context.packageManager.getApplicationInfo(packageName, 0)
                     LaunchableApp(packageName, context.packageManager.getApplicationLabel(info).toString(), context.packageManager.getApplicationIcon(info))
                 } catch (_: PackageManager.NameNotFoundException) {
-                    // Still in the LSPosed scope (another user profile, or hidden from the
-                    // package manager): show it by package name instead of dropping it.
                     LaunchableApp(packageName, packageName, null)
                 }
             }.distinctBy { it.packageName }.sortedWith(
@@ -1021,7 +999,7 @@ private fun ScopedAppsScreen() {
             )
         }
     }
-    
+
     Box(Modifier.fillMaxSize()) {
         LazyColumn(contentPadding = PaddingValues(16.dp, 24.dp, 16.dp, 102.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             item {
@@ -1029,76 +1007,34 @@ private fun ScopedAppsScreen() {
                 Text(stringResource(R.string.scope_hint), color = textSecondary(), fontSize = 14.sp, modifier = Modifier.padding(top = 3.dp, bottom = 10.dp))
             }
             item {
-                WhitelistPanel(
-                    mode = whitelistMode,
-                    enabledCount = enabledPackages.size,
-                    onModeChange = { mode ->
-                        val previous = whitelistMode
-                        whitelistMode = mode
-                        scope.launch {
-                            val saved = withContext(Dispatchers.IO) { manager.setMode(mode) }
-                            if (!saved) {
-                                whitelistMode = previous
-                                Toast.makeText(context, writeFailed, Toast.LENGTH_LONG).show()
-                            }
-                        }
-                    },
-                    onClear = {
-                        val previousMode = whitelistMode
-                        val previousPackages = enabledPackages
-                        whitelistMode = WhitelistManager.MODE_WHITELIST
-                        enabledPackages = emptySet()
-                        scope.launch {
-                            val saved = withContext(Dispatchers.IO) { manager.replacePackages(emptySet()) }
-                            if (!saved) {
-                                whitelistMode = previousMode
-                                enabledPackages = previousPackages
-                                Toast.makeText(context, writeFailed, Toast.LENGTH_LONG).show()
-                            }
-                        }
-                    }
-                )
-            }
-            item {
                 Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text(
                         when (scopeSource) {
                             LsposedScopeState.Source.SERVICE -> stringResource(R.string.scope_source_service)
                             LsposedScopeState.Source.LSPOSED_DB -> stringResource(R.string.scope_source_db)
-                            else -> stringResource(R.string.scope_source_fallback)
+                            else -> stringResource(R.string.scope_source_unavailable)
                         },
                         color = textSecondary(), fontSize = 12.sp, modifier = Modifier.weight(1f)
                     )
-                    TextButton(onClick = refreshScope, enabled = !scopeRefreshing) { Text(stringResource(R.string.scope_refresh)) }
+                    TextButton(onClick = refreshScope, enabled = !scopeRefreshing) {
+                        Text(stringResource(R.string.scope_refresh))
+                    }
                 }
             }
-            if (scopedPackages == null) item { Text(stringResource(R.string.scope_not_found), color = textSecondary(), modifier = Modifier.padding(20.dp)) }
-            else if (apps.isEmpty()) item { Text(stringResource(R.string.scope_empty), color = textSecondary(), modifier = Modifier.padding(20.dp)) }
+            if (scopedPackages == null) {
+                item { Text(stringResource(R.string.scope_not_found), color = textSecondary(), modifier = Modifier.padding(20.dp)) }
+            } else if (apps.isEmpty()) {
+                item { Text(stringResource(R.string.scope_empty), color = textSecondary(), modifier = Modifier.padding(20.dp)) }
+            }
             items(apps, key = { it.packageName }) { app ->
                 if (LsposedScopeState.isFramework(app.packageName)) {
                     ScopedFrameworkRow(app.label, frameworkNote)
-                    return@items
+                } else {
+                    ScopedAppRow(app) { selected = app.packageName }
                 }
-                val whitelisted = whitelistMode == WhitelistManager.MODE_ALL || app.packageName in enabledPackages
-                ScopedAppRow(app, whitelisted, onToggleWhitelist = { allowed ->
-                    val previousPackages = enabledPackages
-                    val previousMode = whitelistMode
-                    enabledPackages = if (allowed) enabledPackages + app.packageName else enabledPackages - app.packageName
-                    if (whitelistMode != WhitelistManager.MODE_WHITELIST) whitelistMode = WhitelistManager.MODE_WHITELIST
-                    scope.launch {
-                        val saved = withContext(Dispatchers.IO) { manager.setPackageAllowed(app.packageName, allowed) }
-                        if (!saved) {
-                            // The root write failed: show the truth instead of a switch that
-                            // would silently flip back the next time this page is opened.
-                            enabledPackages = previousPackages
-                            whitelistMode = previousMode
-                            Toast.makeText(context, writeFailed, Toast.LENGTH_LONG).show()
-                        }
-                    }
-                }) { selected = app.packageName }
             }
         }
-        
+
         AnimatedVisibility(
             visible = selected != null,
             enter = slideInHorizontally(initialOffsetX = { it }) + fadeIn(tween(220)),
@@ -1116,43 +1052,31 @@ private fun ScopedAppsScreen() {
                     transformOrigin = TransformOrigin(if (backFromLeft) 0f else 1f, .5f)
                 }
             ) {
-                ScopedAppSettings(packageName = packageName, label = apps.firstOrNull { it.packageName == packageName }?.label ?: packageName, onBack = { selected = null })
+                ScopedAppSettings(
+                    packageName = packageName,
+                    label = apps.firstOrNull { it.packageName == packageName }?.label ?: packageName,
+                    onBack = { selected = null }
+                )
             }
         }
     }
 }
 
-@Composable
-private fun WhitelistPanel(
-    mode: String,
-    enabledCount: Int,
-    onModeChange: (String) -> Unit,
-    onClear: () -> Unit
-) {
-    val whitelistOnlyLabel = stringResource(R.string.whitelist_only)
-    val allScopeLabel = stringResource(R.string.all_scope)
-    val scopeAllDesc = stringResource(R.string.scope_all_desc)
-    val scopeWhitelistDesc = stringResource(R.string.scope_whitelist_desc)
-    Column(Modifier.fillMaxWidth().liquidGlass(20.dp).padding(16.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
-                Text(stringResource(R.string.processing_scope), color = textPrimary(), fontWeight = FontWeight.SemiBold, fontSize = 17.sp)
-                Text(
-                    if (mode == WhitelistManager.MODE_ALL) scopeAllDesc else String.format(scopeWhitelistDesc, enabledCount),
-                    color = textSecondary(), fontSize = 12.sp
-                )
-            }
-            TextButton(onClick = onClear, enabled = enabledCount > 0) { Text(stringResource(R.string.clear)) }
-        }
-        Spacer(Modifier.height(10.dp))
-        IOSSegmentedControl(
-            items = listOf(WhitelistManager.MODE_WHITELIST, WhitelistManager.MODE_ALL),
-            selected = mode,
-            onSelect = onModeChange,
-            label = { it -> if (it == WhitelistManager.MODE_WHITELIST) whitelistOnlyLabel else allScopeLabel }
-        )
-    }
-}
+private fun installedProcessNames(context: Context, packageName: String): List<String> = runCatching {
+    @Suppress("DEPRECATION")
+    val info = context.packageManager.getPackageInfo(
+        packageName,
+        PackageManager.GET_ACTIVITIES or PackageManager.GET_SERVICES or
+            PackageManager.GET_RECEIVERS or PackageManager.GET_PROVIDERS
+    )
+    buildSet {
+        info.applicationInfo?.processName?.takeIf { it.isNotBlank() }?.let(::add)
+        info.activities.orEmpty().mapNotNull { it.processName }.filter { it.isNotBlank() }.forEach(::add)
+        info.services.orEmpty().mapNotNull { it.processName }.filter { it.isNotBlank() }.forEach(::add)
+        info.receivers.orEmpty().mapNotNull { it.processName }.filter { it.isNotBlank() }.forEach(::add)
+        info.providers.orEmpty().mapNotNull { it.processName }.filter { it.isNotBlank() }.forEach(::add)
+    }.ifEmpty { setOf(packageName) }.sorted()
+}.getOrElse { listOf(packageName) }
 
 @Composable private fun ScopedFrameworkRow(label: String, note: String) {
     Column(Modifier.fillMaxWidth().liquidGlass(20.dp).padding(14.dp)) {
@@ -1161,58 +1085,163 @@ private fun WhitelistPanel(
     }
 }
 
-@Composable private fun ScopedAppRow(app: LaunchableApp, whitelisted: Boolean, onToggleWhitelist: (Boolean) -> Unit, onClick: () -> Unit) {
+@Composable private fun ScopedAppRow(app: LaunchableApp, onClick: () -> Unit) {
     val initial = app.label.firstOrNull()?.uppercase() ?: "•"
-    Row(Modifier.fillMaxWidth().liquidGlass(20.dp).clickable { onClick() }.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
-        Box(Modifier.size(48.dp).clip(RoundedCornerShape(14.dp)).background(IOSColors.indigo.copy(alpha=.10f)), contentAlignment = Alignment.Center) {
-            if (app.icon != null) AndroidView(factory = { ImageView(it).apply { setImageDrawable(app.icon); scaleType = ImageView.ScaleType.CENTER_CROP } }, modifier = Modifier.fillMaxSize())
-            else Text(initial, color=IOSColors.indigo, fontWeight=FontWeight.Bold, fontSize=19.sp)
+    Row(
+        Modifier.fillMaxWidth().liquidGlass(20.dp).clickable { onClick() }.padding(14.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Box(
+            Modifier.size(48.dp).clip(RoundedCornerShape(14.dp)).background(IOSColors.indigo.copy(alpha = .10f)),
+            contentAlignment = Alignment.Center
+        ) {
+            if (app.icon != null) {
+                AndroidView(
+                    factory = { ImageView(it).apply { setImageDrawable(app.icon); scaleType = ImageView.ScaleType.CENTER_CROP } },
+                    modifier = Modifier.fillMaxSize()
+                )
+            } else {
+                Text(initial, color = IOSColors.indigo, fontWeight = FontWeight.Bold, fontSize = 19.sp)
+            }
         }
-        Spacer(Modifier.width(12.dp)); Column(Modifier.weight(1f)) { Text(app.label, color=textPrimary(), fontWeight=FontWeight.SemiBold); Text(app.packageName, color=textSecondary(), fontSize=12.sp, maxLines=1) }
-        IOSToggle(checked = whitelisted, onToggle = { onToggleWhitelist(!whitelisted) })
-        Spacer(Modifier.width(6.dp))
-        Text("›", color=IOSColors.gray, fontSize=30.sp)
+        Spacer(Modifier.width(12.dp))
+        Column(Modifier.weight(1f)) {
+            Text(app.label, color = textPrimary(), fontWeight = FontWeight.SemiBold)
+            Text(app.packageName, color = textSecondary(), fontSize = 12.sp, maxLines = 1)
+        }
+        Text("LSPosed", color = IOSColors.green, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+        Spacer(Modifier.width(8.dp))
+        Text("›", color = IOSColors.gray, fontSize = 30.sp)
     }
 }
 
-@Composable private fun ScopedAppSettings(packageName: String, label: String, onBack: () -> Unit) {
+@Composable
+private fun ScopedAppSettings(packageName: String, label: String, onBack: () -> Unit) {
     val context = LocalContext.current
-    val scopedPrefs = remember(packageName) { context.getSharedPreferences("scoped_haptics_$packageName", Context.MODE_PRIVATE) }
     val global = remember { context.getSharedPreferences("haptics_config", Context.MODE_PRIVATE) }
-    var enabled by remember(packageName) { mutableStateOf(scopedPrefs.getBoolean("master_switch", global.getBoolean("master_switch", true))) }
-    var amp by remember(packageName) {
-        mutableStateOf(scopedPrefs.getFloat("haptic_amplitude", global.getFloat("haptic_amplitude", 2.3f)).let { if (it.isFinite()) it.coerceIn(0.5f, 3.5f) else 2.3f })
+    val appPrefs = remember(packageName) {
+        context.getSharedPreferences("scoped_haptics_$packageName", Context.MODE_PRIVATE)
     }
-    var boost by remember(packageName) {
-        mutableStateOf(scopedPrefs.getFloat("haptic_bass_boost", global.getFloat("haptic_bass_boost", 1.6f)).let { if (it.isFinite()) it.coerceIn(1.0f, 2.5f) else 1.6f })
+    val processes = remember(packageName) { installedProcessNames(context, packageName) }
+    var selectedProcess by rememberSaveable(packageName) { mutableStateOf("") }
+    var processMenuExpanded by remember { mutableStateOf(false) }
+    val selectedPrefs = remember(packageName, selectedProcess) {
+        if (selectedProcess.isBlank()) appPrefs else context.getSharedPreferences(
+            ScopedConfigStore.processPrefsName(packageName, selectedProcess),
+            Context.MODE_PRIVATE
+        )
     }
-    var syncMs by remember(packageName) {
-        mutableStateOf(scopedPrefs.getFloat("sync_offset_ms", global.getFloat("sync_offset_ms", 0f)).let { if (it.isFinite()) it.coerceIn(-100f, 200f) else 0f })
+
+    var enabled by remember(packageName, selectedProcess) {
+        mutableStateOf(selectedPrefs.getBoolean(
+            "master_switch",
+            appPrefs.getBoolean("master_switch", global.getBoolean("master_switch", true))
+        ))
     }
-    var contrast by remember(packageName) {
-        mutableStateOf(scopedPrefs.getFloat("dynamics_contrast", global.getFloat("dynamics_contrast", 1.0f)).let { if (it.isFinite()) it.coerceIn(0.5f, 2.0f) else 1.0f })
+    var amp by remember(packageName, selectedProcess) {
+        mutableFloatStateOf(selectedPrefs.getFloat(
+            "haptic_amplitude",
+            appPrefs.getFloat("haptic_amplitude", global.getFloat("haptic_amplitude", 2.3f))
+        ).let { if (it.isFinite()) it.coerceIn(0.5f, 3.5f) else 2.3f })
     }
-    LaunchedEffect(enabled, amp, boost, syncMs, contrast) {
+    var boost by remember(packageName, selectedProcess) {
+        mutableFloatStateOf(selectedPrefs.getFloat(
+            "haptic_bass_boost",
+            appPrefs.getFloat("haptic_bass_boost", global.getFloat("haptic_bass_boost", 1.6f))
+        ).let { if (it.isFinite()) it.coerceIn(1.0f, 2.5f) else 1.6f })
+    }
+    var syncMs by remember(packageName, selectedProcess) {
+        mutableFloatStateOf(selectedPrefs.getFloat(
+            "sync_offset_ms",
+            appPrefs.getFloat("sync_offset_ms", global.getFloat("sync_offset_ms", 0f))
+        ).let { if (it.isFinite()) it.coerceIn(-150f, 250f) else 0f })
+    }
+    var contrast by remember(packageName, selectedProcess) {
+        mutableFloatStateOf(selectedPrefs.getFloat(
+            "dynamics_contrast",
+            appPrefs.getFloat("dynamics_contrast", global.getFloat("dynamics_contrast", 1.0f))
+        ).let { if (it.isFinite()) it.coerceIn(0.5f, 2.0f) else 1.0f })
+    }
+
+    LaunchedEffect(packageName, selectedProcess, enabled, amp, boost, syncMs, contrast) {
         delay(160)
-        scopedPrefs.edit().putBoolean("master_switch", enabled).putFloat("haptic_amplitude", amp).putFloat("haptic_bass_boost", boost).putFloat("sync_offset_ms", syncMs).putFloat("dynamics_contrast", contrast).apply()
-        // P1: Deliver to current package only; no global broadcast.
         runCatching { ConfigRefreshReceiver.sendRefresh(context, listOf(packageName)) }
             .onFailure { Log.w("HapticDashboard", "scoped refresh failed", it) }
     }
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp, 24.dp, 16.dp, 104.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+
+    Column(
+        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp, 24.dp, 16.dp, 104.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp)
+    ) {
         IconButton(onClick = onBack, modifier = Modifier.size(44.dp)) {
             Icon(Icons.Default.KeyboardArrowLeft, contentDescription = "返回应用列表", tint = IOSColors.blue, modifier = Modifier.size(24.dp))
         }
-        Text(label, color=textPrimary(), fontSize=27.sp, fontWeight=FontWeight.Bold)
-        Text(packageName, color=textSecondary(), fontSize=13.sp)
-        Text(stringResource(R.string.scoped_hint), color=textSecondary(), fontSize=13.sp, modifier=Modifier.liquidGlass(16.dp).padding(14.dp))
-        Row(Modifier.fillMaxWidth().liquidGlass().padding(16.dp), verticalAlignment=Alignment.CenterVertically) { Text(stringResource(R.string.enable_haptic), Modifier.weight(1f), color=textPrimary(), fontWeight=FontWeight.Medium); IOSToggle(checked = enabled, onToggle = { enabled = !enabled }) }
-        Column(Modifier.liquidGlass().padding(16.dp), verticalArrangement=Arrangement.spacedBy(14.dp)) {
-            Text(stringResource(R.string.dedicated_intensity), color=textPrimary(), fontWeight=FontWeight.SemiBold)
-            IOSSettingSliderRow(stringResource(R.string.total_intensity), amp, .5f..3.5f, "x") { amp = it }
-            IOSSettingSliderRow(stringResource(R.string.bass_boost), boost, 1f..2.5f, "x") { boost = it }
-            IOSSettingSliderRow("轻重对比", contrast, 0.5f..2.0f, "x") { contrast = it }
-            IOSSettingSliderRow("同步补偿", syncMs, -100f..200f, "ms") { syncMs = it }
+        Text(label, color = textPrimary(), fontSize = 27.sp, fontWeight = FontWeight.Bold)
+        Text(packageName, color = textSecondary(), fontSize = 13.sp)
+
+        Column(Modifier.fillMaxWidth().liquidGlass(16.dp).padding(14.dp)) {
+            Text(stringResource(R.string.scope_process_label), color = textPrimary(), fontWeight = FontWeight.SemiBold)
+            Box {
+                TextButton(onClick = { processMenuExpanded = true }) {
+                    Text(
+                        if (selectedProcess.isBlank()) stringResource(R.string.scope_process_all)
+                        else selectedProcess,
+                        maxLines = 1
+                    )
+                }
+                DropdownMenu(
+                    expanded = processMenuExpanded,
+                    onDismissRequest = { processMenuExpanded = false }
+                ) {
+                    DropdownMenuItem(
+                        text = { Text(stringResource(R.string.scope_process_all)) },
+                        onClick = { selectedProcess = ""; processMenuExpanded = false }
+                    )
+                    processes.forEach { processName ->
+                        DropdownMenuItem(
+                            text = { Text(processName) },
+                            onClick = { selectedProcess = processName; processMenuExpanded = false }
+                        )
+                    }
+                }
+            }
+            Text(stringResource(R.string.scope_process_hint), color = textSecondary(), fontSize = 12.sp)
+        }
+
+        Text(
+            stringResource(R.string.scoped_hint),
+            color = textSecondary(),
+            fontSize = 13.sp,
+            modifier = Modifier.liquidGlass(16.dp).padding(14.dp)
+        )
+        Row(
+            Modifier.fillMaxWidth().liquidGlass().padding(16.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(stringResource(R.string.enable_haptic), Modifier.weight(1f), color = textPrimary(), fontWeight = FontWeight.Medium)
+            IOSToggle(checked = enabled, onToggle = {
+                enabled = !enabled
+                selectedPrefs.edit().putBoolean("master_switch", enabled).apply()
+            })
+        }
+        Column(Modifier.liquidGlass().padding(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+            Text(stringResource(R.string.dedicated_intensity), color = textPrimary(), fontWeight = FontWeight.SemiBold)
+            IOSSettingSliderRow(stringResource(R.string.total_intensity), amp, .5f..3.5f, "x") {
+                amp = it
+                selectedPrefs.edit().putFloat("haptic_amplitude", it).apply()
+            }
+            IOSSettingSliderRow(stringResource(R.string.bass_boost), boost, 1f..2.5f, "x") {
+                boost = it
+                selectedPrefs.edit().putFloat("haptic_bass_boost", it).apply()
+            }
+            IOSSettingSliderRow("轻重对比", contrast, 0.5f..2.0f, "x") {
+                contrast = it
+                selectedPrefs.edit().putFloat("dynamics_contrast", it).apply()
+            }
+            IOSSettingSliderRow("同步补偿", syncMs, -150f..250f, "ms") {
+                syncMs = it
+                selectedPrefs.edit().putFloat("sync_offset_ms", it).apply()
+            }
         }
     }
 }
@@ -1271,8 +1300,7 @@ fun IOSHardwareProfileCard(
         }.getOrDefault(false)
     }
     val hardwareHaptic = remember(hwContext) { HapticFeedbackEngine.create(hwContext) }
-    // Root is an optional enhancement, not a requirement for Android's
-    // framework vibrator path. Keep the non-root state neutral rather than red.
+    // Root is required only for the direct-drive output path.
     val statusColor = if (rootVerified) IOSColors.green else IOSColors.blue
     val statusText = when {
         rootVerified && fingerprint.isNotBlank() -> "Root 已验证 · 板级信息已读取"
@@ -1680,21 +1708,21 @@ private data class ScopedApp(val packageName: String, val label: String)
 @Composable
 private fun ScopedAppsRestartDialog(show: Boolean, onDismiss: () -> Unit, onConfirm: (List<String>) -> Unit) {
     val context = LocalContext.current
-    val scopedPackages = remember { listOf(
-        "tv.danmaku.bili", "com.kugou.android", "com.kugou.android.lite", "cn.kuwo.player",
-        "com.md3music.md3music", "com.netease.cloudmusic", "com.tencent.qqmusic",
-        "com.ss.android.ugc.aweme", "com.smile.gifmaker", "fm.xiami.main", "cmccwm.mobilemusic",
-        "com.luna.music", "com.spotify.music", "com.google.android.apps.youtube.music"
-    ) }
-    val apps = remember {
-        scopedPackages.mapNotNull { pkg ->
-            try {
-                val info = context.packageManager.getApplicationInfo(pkg, 0)
-                ScopedApp(pkg, context.packageManager.getApplicationLabel(info).toString())
-            } catch (_: Exception) { null }
-        }
+    val scopedPackages = LsposedScopeState.packages.value
+    val apps = remember(scopedPackages) {
+        scopedPackages.orEmpty()
+            .filterNot(LsposedScopeState::isFramework)
+            .distinct()
+            .mapNotNull { pkg ->
+                try {
+                    val info = context.packageManager.getApplicationInfo(pkg, 0)
+                    ScopedApp(pkg, context.packageManager.getApplicationLabel(info).toString())
+                } catch (_: Exception) { null }
+            }
     }
-    val selected = remember { mutableStateListOf<String>().apply { addAll(apps.map { it.packageName }) } }
+    val selected = remember(apps) {
+        mutableStateListOf<String>().apply { addAll(apps.map { it.packageName }) }
+    }
     val haptic = remember { HapticFeedbackEngine.create(context) }
     val reducedMotion = LocalPrefersReducedMotion.current
 
@@ -1764,7 +1792,11 @@ private fun ScopedAppsRestartDialog(show: Boolean, onDismiss: () -> Unit, onConf
                         .verticalScroll(rememberScrollState()),
                     verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    if (apps.isEmpty()) Text(stringResource(R.string.no_scope_apps), color = textSecondary())
+                    if (scopedPackages == null) {
+                        Text("无法读取 LSPosed 作用域", color = textSecondary())
+                    } else if (apps.isEmpty()) {
+                        Text(stringResource(R.string.no_scope_apps), color = textSecondary())
+                    }
                     apps.forEach { app ->
                         
                         
@@ -1833,8 +1865,7 @@ private fun ScopedAppsRestartDialog(show: Boolean, onDismiss: () -> Unit, onConf
 }
 
 private fun forceStopSelectedAppsWithRoot(packages: List<String>): Boolean {
-    // Package names reach a root shell: accept only well-formed ones (scope entries now
-    // come from LSPosed's database as well) and never the framework pseudo-packages.
+    // Validate package names before passing them to the root shell.
     val safe = packages.filter {
         Regex("^[A-Za-z0-9_]+(\\.[A-Za-z0-9_]+)+$").matches(it) && !LsposedScopeState.isFramework(it)
     }

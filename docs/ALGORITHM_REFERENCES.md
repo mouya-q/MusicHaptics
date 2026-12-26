@@ -1,8 +1,7 @@
 # Algorithm and Platform References
 
-This project keeps its real-time audio path in a small, allocation-free Rust DSP
-core. The following public sources are used as design references; they are not
-vendored as runtime dependencies.
+The real-time audio analysis path is implemented in Rust. The references below
+inform the onset detector and Android output policy; they are not runtime dependencies.
 
 ## Onset detection
 
@@ -12,10 +11,8 @@ vendored as runtime dependencies.
   spectral flux. MusicHapticsX uses a deliberately small hybrid: per-band RMS
   rises plus positive per-band FFT spectral flux, followed by adaptive gating,
   cross-band winner selection, and a refractory mask.
-- The design does not claim that spectral flux alone identifies musical beats.
-  It is a transient cue. Tempo, event classification, and haptic scheduling
-  remain separate decisions so a loud sustained note does not automatically
-  become a kick.
+- Spectral flux is a transient cue, not a beat detector. Tempo estimation,
+  event classification and haptic scheduling remain separate stages.
 
 ## Android vibration capabilities
 

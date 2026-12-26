@@ -1,9 +1,8 @@
 # Root Direct Drive (6.4.2)
 
-Root is granted to the module app, never to the hooked music player. A hooked
-process therefore cannot run `su` (`Cannot run program "su": error=13`), cannot
-open the actuator sysfs node (SELinux), and used to fall back to Android Vibrator
-waveforms with the default amplitude, which is weak on an AW8697 LRA.
+Root access belongs to the module app. Hooked player processes send short packets
+to the module's loopback receiver; the receiver performs the privileged sysfs
+writes. When that service is unavailable, output falls back to Android Vibrator.
 
 ## Layout
 
@@ -76,5 +75,6 @@ This also explains the earlier "works for a few beats, then falls back" trace.
     su -c "ss -lun | grep 27042"        # bound on loopback (or netstat -lun)
     su -c "tail -n 20 /data/local/tmp/mhx_haptic.log"
 
-Logs to expect: `[UDP] peer verified alive`, `[OUTPUT] active route=NATIVE_DIRECT_DRIVE`,
-`[CHAIN] ... kotlinBeats=N`. Not verified: no Android toolchain was available.
+Expected log entries include `[UDP] peer verified alive`,
+`[OUTPUT] active route=NATIVE_DIRECT_DRIVE` and `[CHAIN] ... kotlinBeats=N`.
+CI builds the current source; actual sysfs output still requires device testing.

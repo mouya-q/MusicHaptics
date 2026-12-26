@@ -23,7 +23,7 @@ class VibrateProxyService : Service() {
 
         const val CODE_PERFORM_COMPOSITION = 6
 
-        // P0 hardening: IPC input bounds to prevent DoS via huge parcels.
+        // Bound IPC payload sizes before processing actuator commands.
         private const val MAX_WAVEFORM_SEGMENTS = 32
         private const val MAX_WAVEFORM_SEGMENT_MS = 250L
         private const val MAX_WAVEFORM_TOTAL_MS = 1000L
@@ -42,15 +42,14 @@ class VibrateProxyService : Service() {
     }
 
     private fun isCallerAllowed(): Boolean {
-        // Only the module itself or a whitelisted audio app may drive vibration.
+        // Only the module itself or an app in this module's LSPosed scope may drive vibration.
         // Binder.getCallingUid() resolves to the real caller even when exported=true.
         return try {
             val uid = Binder.getCallingUid()
             if (uid == android.os.Process.myUid()) return true
             val pm = packageManager
             val pkgs = pm.getPackagesForUid(uid) ?: return false
-            val wm = WhitelistManager()
-            pkgs.any { it == BuildConfig.APPLICATION_ID || wm.isPackageAllowed(it) }
+            pkgs.any { it == BuildConfig.APPLICATION_ID || LspScopeReader.contains(this, it) == true }
         } catch (_: Exception) {
             false
         }
@@ -76,9 +75,7 @@ class VibrateProxyService : Service() {
     private val binder = object : Binder() {
         override fun onTransact(code: Int, data: Parcel, reply: Parcel?, flags: Int): Boolean {
             try {
-                // P0: exported service must not serve arbitrary callers.
-                // CODE_HAS_VIBRATOR stays open for capability probe; all
-                // actuating codes require whitelist + rate-limit.
+                // Capability probes are public. Actuator commands require an authorized caller and rate limit.
                 if (code != CODE_HAS_VIBRATOR) {
                     if (!isCallerAllowed()) {
                         Log.w(TAG, "Rejected IPC code=$code uid=${Binder.getCallingUid()}")
@@ -190,9 +187,7 @@ class VibrateProxyService : Service() {
                     CODE_PERFORM_COMPOSITION -> {
                         val count = data.readInt().coerceIn(0, MAX_COMPOSITION_PRIMITIVES)
                         val parts = ArrayList<Triple<Int, Float, Int>>(count)
-                        // Read the complete bounded parcel before invoking the
-                        // framework, so a rejected primitive still leaves enough
-                        // information to reproduce its timing as a waveform.
+                        // Read all bounded entries before invoking the framework.
                         repeat(count) {
                             val pid = data.readInt()
                             val rawScale = data.readFloat()

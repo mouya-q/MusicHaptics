@@ -1,44 +1,40 @@
-# App Scope and Whitelist (6.4.2)
+# LSPosed scope and process settings
 
-Two separate lists decide what the module touches:
+The active LSPosed scope controls which applications receive the hook. MusicHapticsX does not keep a second application allowlist.
 
-- **LSPosed scope** (set in LSPosed): which processes the module is injected into.
-- **Application filter** (`/data/adb/musichaptics/whitelist.conf`): which of those
-  injected packages are actually processed. Written with `su` by the module app,
-  read by the hook when a process starts, so it needs no `Context`.
+## Scope source
 
-## Where the app list comes from
+The dashboard reads the scope from:
 
-1. `libxposed` service API, when it binds. It does not for this module: it still
-   loads through the legacy `assets/xposed_init`, and the service is only offered to
-   modern-API modules.
-2. **LSPosed's own database** (`/data/adb/lspd/config/modules_config.db`, tables
-   `modules` and `scope`), copied into the app cache with `su` and queried there.
-   This is the real scope, including packages with no launcher activity and apps
-   that are not on any recommended list. Read when the UI opens and on "Refresh",
-   never when a hooked app merely wakes the module process.
-3. Fallback: the recommended packages that are installed (`xposed_scope`).
+1. The libxposed service API, when the service is available.
+2. The LSPosed database under `/data/adb/lspd`, copied with Root when the service API is unavailable.
 
-Entries the package manager cannot resolve are still listed by package name, and
-`QUERY_ALL_PACKAGES` is declared so non-launcher packages resolve.
+The recommended package array in module metadata is an installation hint only. It is not used at runtime. If neither source is readable, the dashboard reports the scope as unavailable.
 
-## System framework
+The `system` and `android` entries are informational. MusicHapticsX hooks target application processes, not `system_server`.
 
-LSPosed offers "System Framework" (`system` / `android`) in a scope. The module
-never injects into it (`MainHook.BLOCKED`), because `AudioTrack` lives in each app's
-own process: ticking the framework would only hook `system_server`, not the music
-apps. The row is shown for information with no switch. It used to be a switch that
-could not stick, since the whitelist rejects names without a dot, so it flipped back
-whenever the page was reopened. `android` was also removed from the recommended
-scope list, whose comment claimed it hooked every AudioTrack user.
+## Configuration
 
-## Writes that fail are reported
+The provider merges preferences in this order:
 
-Every whitelist write now returns success. When the root write fails the switch is
-put back and a message is shown, instead of staying on until the page is reopened.
+```text
+Global → App → Process
+```
+
+A process value overrides the app value. An unset process value inherits from the app; an unset app value inherits from the global configuration.
+
+Each hooked process requests its own merged settings. The provider checks the caller package against the requested target package and confirms that the package is present in the active LSPosed scope. Hardware profile and direct-drive details remain available only to the module process.
+
+Process settings are stored using the package name and full process name. The selector lists processes declared by the application's application, activity, service, receiver and provider components. It does not discover processes created dynamically at runtime.
+
+## Refresh
+
+Dashboard changes are persisted by the module and delivered to scoped packages through targeted broadcasts. Each hooked process reloads its configuration and calls `HapticEngine.synchronizeParameters()`.
 
 ## Phira
 
-Detected by package id `org.flos.phira` or any package name containing "phira"; its
-chart folder is taken from the game's own files directory instead of a fixed
-package id. It appears in the list once it is in the LSPosed scope.
+The adapter recognises `org.flos.phira` and package names containing `phira`. Chart files are resolved from the running application's private files directory.
+
+Phira uses Rust/Oboe for audio. The adapter follows Android playback activity and advances a monotonic chart clock while playback is active. Paused time is excluded.
+
+Android's public playback callback does not expose the exact Oboe media position. Seeking and playback-speed changes therefore remain approximate until the adapter can read the native stream position.

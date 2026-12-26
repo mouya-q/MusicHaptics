@@ -7,7 +7,8 @@ import com.mouya.musichaptics.BuildConfig
 
 internal class HookConfigPreferences(
     private val context: Context,
-    private val targetPackage: String
+    private val targetPackage: String,
+    private val targetProcess: String
 ) : SharedPreferences {
     @Volatile
     private var values: Map<String, Any> = emptyMap()
@@ -22,7 +23,10 @@ internal class HookConfigPreferences(
                 android.net.Uri.parse("content://${BuildConfig.APPLICATION_ID}.provider"),
                 "get_prefs",
                 null,
-                Bundle().apply { putString("target_package", targetPackage) }
+                Bundle().apply {
+                    putString("target_package", targetPackage)
+                    putString("target_process", targetProcess)
+                }
             )
         }.getOrNull()
 
@@ -33,7 +37,7 @@ internal class HookConfigPreferences(
             if (!refreshWarned.compareAndSet(false, true)) return
             android.util.Log.w(
                 "MusicHapticsX-Prefs",
-                "[prefs] ConfigProvider unreachable for $targetPackage; " +
+                "[prefs] ConfigProvider unreachable for $targetPackage/$targetProcess; " +
                     "UI settings will NOT apply (all reads fall back to defaults)"
             )
             return
@@ -47,7 +51,7 @@ internal class HookConfigPreferences(
         if (values.isEmpty() && next.isNotEmpty()) {
             android.util.Log.i(
                 "MusicHapticsX-Prefs",
-                "[prefs] loaded ${next.size} keys for $targetPackage: ${next.keys.take(12).joinToString(",")}"
+                "[prefs] loaded ${next.size} keys for $targetPackage/$targetProcess: ${next.keys.take(12).joinToString(",")}"
             )
         }
         values = next

@@ -211,7 +211,7 @@ class HapticEngine(
 
     private val vibrateProxy = VibrateProxy(context)
 
-    private val deviceProfile = detectDeviceProfile(
+    internal val deviceProfile = detectDeviceProfile(
         context = context,
         persistedProfileId = prefs.getString(RootHardwareProbe.PREF_PROFILE, null)
     )
@@ -399,8 +399,7 @@ class HapticEngine(
             val socket = DatagramSocket()
             socket.connect(java.net.InetAddress.getByName("127.0.0.1"), RootHapticDaemon.DAEMON_PORT)
 
-            // P1: Prefer public API (API 31+); reflection is legacy fallback only.
-            // Reflection is legacy fallback only with try/catch; failure degrades only.
+            // Use the public socket API on API 31+; isolate reflection on older versions.
             var parcel: ParcelFileDescriptor? = null
             var rawFd = -1
             var nativeFd = -1

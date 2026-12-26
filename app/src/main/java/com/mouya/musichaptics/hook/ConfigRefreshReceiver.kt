@@ -55,13 +55,13 @@ internal class ConfigRefreshReceiver(
         }
 
         /**
-         * Unified dashboard sender: deliver one-by-one to whitelisted packages, no global broadcast.
+         * Unified dashboard sender: deliver one-by-one to packages in the LSPosed scope, no global broadcast.
          * No setPackage(null) / package-less global broadcast.
          */
         fun sendRefresh(context: Context, targetPackages: List<String>) {
             if (targetPackages.isEmpty()) return
             val appId = context.packageName
-            for (pkg in targetPackages.distinct().take(32)) {
+            for (pkg in targetPackages.distinct()) {
                 if (pkg.isBlank() || pkg == appId) continue
                 runCatching {
                     context.sendBroadcast(Intent(ACTION).setPackage(pkg))

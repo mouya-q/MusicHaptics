@@ -114,6 +114,25 @@ if ".height(48.dp)" not in dash:
 if "private fun AdvancedSettingsSection" not in dash or dash.count("AdvancedSettingsSection(") < 5:
     errors.append("advanced controls are not grouped into expandable sections")
 
+
+# The active LSPosed scope replaces the former module-owned whitelist.
+if "WhitelistManager" in kt_text: errors.append("legacy application whitelist mechanism remains")
+hook_prefs = (JAVA / "com/mouya/musichaptics/hook/HookConfigPreferences.kt").read_text(encoding="utf-8")
+coordinator = (JAVA / "com/mouya/musichaptics/hook/HookCoordinator.kt").read_text(encoding="utf-8")
+if 'putString("target_process", targetProcess)' not in hook_prefs:
+    errors.append("hooked process name is not passed to ConfigProvider")
+if "ScopedConfigStore.processPrefsName" not in provider:
+    errors.append("process-scoped preferences are not merged by ConfigProvider")
+if "LspScopeReader.contains" not in provider:
+    errors.append("ConfigProvider does not validate LSPosed scope")
+if "targetProcess" not in coordinator:
+    errors.append("HookCoordinator does not keep a process identity")
+phira = (JAVA / "com/mouya/musichaptics/phira/PhiraController.kt").read_text(encoding="utf-8")
+if "AudioPlaybackCallback" not in phira or "playbackClock.positionMs()" not in phira:
+    errors.append("Phira playback state is not connected to the chart scheduler")
+if not (ROOT / "app/src/test/java/com/mouya/musichaptics/phira/PhiraPlaybackClockTest.kt").exists():
+    errors.append("Phira playback clock regression tests are missing")
+
 # Per-app settings must share keys with the engine.
 scoped = dash[dash.find("private fun ScopedAppSettings"):]
 for key in ("master_switch", "haptic_amplitude", "haptic_bass_boost", "sync_offset_ms", "dynamics_contrast"):
@@ -127,19 +146,42 @@ if "runtime-livedata" in (ROOT / "app/build.gradle.kts").read_text(encoding="utf
     errors.append("unused runtime-livedata dependency remains")
 
 def comment_cjk(text):
-    block = False
-    for n, line in enumerate(text.splitlines(), 1):
-        if block:
-            if "*/" in line:
-                block=False
-            if re.search(r"[\u3400-\u9fff]", line): return n
-            continue
-        if "/*" in line:
-            block=True
-            if re.search(r"[\u3400-\u9fff]", line.split("/*",1)[1]): return n
-        if "//" in line:
-            if re.search(r"[\u3400-\u9fff]", line.split("//",1)[1]): return n
+    in_block = False
+    for number, line in enumerate(text.splitlines(), 1):
+        # Strip quoted strings before checking comment markers.
+        code = re.sub(r'"(?:\\.|[^"\\])*"', '""', line)
+        cursor = 0
+        while cursor < len(code):
+            if in_block:
+                close = code.find("*/", cursor)
+                comment = code[cursor:] if close < 0 else code[cursor:close]
+                if re.search(r"[\u3400-\u9fff]", comment):
+                    return number
+                if close < 0:
+                    break
+                in_block = False
+                cursor = close + 2
+                continue
+
+            line_start = code.find("//", cursor)
+            block_start = code.find("/*", cursor)
+            if line_start >= 0 and (block_start < 0 or line_start < block_start):
+                if re.search(r"[\u3400-\u9fff]", code[line_start + 2:]):
+                    return number
+                break
+            if block_start >= 0:
+                close = code.find("*/", block_start + 2)
+                comment = code[block_start + 2:] if close < 0 else code[block_start + 2:close]
+                if re.search(r"[\u3400-\u9fff]", comment):
+                    return number
+                if close < 0:
+                    in_block = True
+                    break
+                cursor = close + 2
+                continue
+            break
     return None
+
 for path in list(JAVA.rglob("*.kt")) + list(CPP.rglob("*.cpp")) + list(CPP.rglob("*.hpp")) + list(CPP.rglob("*.h")):
     hit = comment_cjk(path.read_text(encoding="utf-8", errors="ignore"))
     if hit: errors.append(f"non-English comment: {path.relative_to(ROOT)}:{hit}")

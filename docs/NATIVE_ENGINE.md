@@ -1,7 +1,8 @@
-# Native Engine — What the C++ Actually Does
+# Native engine
 
-This document explains the native (C++) half of MusicHapticsX: what it
-computes, what it decides, and how it reaches the haptic hardware.
+The C++ layer owns the JNI bridge, haptic scheduler and actuator transports. The
+Rust library supplies the primary PCM analysis path; the C++ analyser remains as
+a compatibility backend.
 
 ## 1. Position in the pipeline
 
@@ -113,9 +114,8 @@ chorus than in a verse; a pure onset value would be volume-independent.
 ### 3.2 Step 2 — texture pulsing (StrikeOnly only)
 
 AW8697-class drivers cannot hold a continuous waveform; they only accept
-a strike command. To fake the "continuous texture" that Apple Music
-Haptics produces, the scheduler reads the sustained semantic frame and
-computes
+a strike command. For StrikeOnly drivers, the scheduler derives a low-rate texture signal from
+the sustained semantic frame:
 
 ```
 texEnergy = kick*0.45 + snare*0.20 + vocal*0.15 + body*0.30

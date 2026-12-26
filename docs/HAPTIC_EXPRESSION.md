@@ -1,19 +1,17 @@
-# Haptic Expression (6.4.2)
+# Haptic expression (6.4.2)
 
-How a hit is made to feel light, medium or heavy, on every kind of device rather than
-on one phone.
+This note describes how event weight is mapped to the available actuator controls.
 
-## Design language
+## Event model
 
-The reference is the way Apple's haptic design is described: separate short **transients**
-(a tap, with a strength and a crispness) from **continuous** feel (a swell, a rumble), and
-let strength change by class, not only by a smooth scale. Three rules carry over:
+The renderer separates transient impacts from continuous texture. Event class sets the
+initial weight; device capability and the remaining timing budget constrain the output.
 
-- **Causality**: a haptic coincides with the sound that caused it (6.3 playback-clock sync).
-- **Harmony**: a heavy bass note feels heavy, a hi-hat feels light, vocals feel soft.
-- **Utility**: nothing is added that the music does not call for; ghost notes stay faint.
+- **Timing:** schedule the event against the estimated audible time.
+- **Band:** bass, percussion, vocals and sustained energy use separate event classes.
+- **Output:** use amplitude, primitives or pulse duration according to reported capability.
 
-## What each device can do
+## Output selection
 
 The output is chosen from what the device reports, not from its name:
 
@@ -34,7 +32,7 @@ Amplitude is out of reach, so a hit is made of **duration and pulse count**:
 - heavy: a long pulse, a small gap, a short echo (reads as weight; a heavy kick and a
   heavy snare use different lengths)
 
-Nothing is tuned to one actuator. Every length is scaled by the device's own rise and fall
+Pulse lengths are scaled by the configured actuator rise and fall
 time (`ActuatorProfile`): a slow ERM-class motor gets longer pulses and wider gaps than a
 fast X-axis LRA, a pulse is never shorter than the rise time (it would not develop), the gap
 always outlasts the fall time (or two pulses merge into one), and the whole pattern is fitted
@@ -42,7 +40,7 @@ into the time left before the next onset. If it does not fit, the echo is droppe
 
 ## Restraint (Taptic style)
 
-A tap on every onset is clutter, not music. Field trace (Xiaomi 10): most Taptic hits were
+The Xiaomi 10 trace showed that many short Taptic hits were
 5 to 8 ms vocal and body ticks at intensity 0.1 to 0.2, which are below what a small LRA can
 make felt and made the output feel messy. The style now leaves things out:
 
@@ -51,7 +49,7 @@ make felt and made the output feel messy. The style now leaves things out:
 - vocal and body energy are texture: they play only when strong (0.30) and only after
   260 ms without a kick or snare, so they fill gaps instead of competing with the beat;
 - no pulse is shorter than 8 ms, the shortest a hand can feel on a small LRA;
-- a note that is dropped does not use up the cooldown slot, so the next real hit is not delayed.
+- a dropped event does not consume the cooldown slot.
 
 ## Settings
 
@@ -60,7 +58,7 @@ make felt and made the output feel messy. The style now leaves things out:
 - **Light/heavy contrast** (0.5 to 2.0, default 1.0): above 1 soft hits get softer and hard
   hits harder; 1.0 changes nothing. Works with every style and output that reads intensity.
 
-## What is not done yet
+## Not implemented
 
 - Continuous bass: a sustained low-frequency texture that follows the sub-band envelope. It
   needs a continuous amplitude control, so it belongs to root direct drive (and to

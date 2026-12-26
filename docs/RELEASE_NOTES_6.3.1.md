@@ -2,20 +2,21 @@
 
 ## What changed
 
-**Haptics now land with the sound.** Until 6.1 an onset fired the actuator as soon
-as its audio had been analysed, which is before it is heard: the player's buffer
-sits in between, from tens of milliseconds to a second. 6.3.0 reads the audio
-track's playback clock, works out when each onset will be heard, and fires the
-haptic then. A new **Sync compensation** slider (global, and per app) trims the
-remaining offset of your motor.
+### Playback-clock scheduling
 
-**Sharper timing.** The attack is located inside the analysis window to about 1 ms
-(it used to be anywhere in a 21 ms window).
+Before 6.2.0, an onset triggered the actuator after PCM analysis. AudioTrack
+buffering could make the haptic lead the audible event by tens of milliseconds
+or more. Version 6.3.0 schedules against the playback clock. A global and per-app
+Sync compensation setting adjusts the remaining offset.
 
-**Stronger dynamics.** Hit strength is now weighted against the band's recent peak
-and the continuous-loudness term is normalised correctly. Before, nearly every hit
-reported 0.93 to 0.99 and the loudness term was always at maximum, so soft and
-loud passages felt alike.
+### Onset timing
+
+The attack position is estimated within the analysis window to about 1 ms.
+
+### Event intensity
+
+Hit strength is weighted against recent band energy. The continuous-loudness term
+is normalised so that soft and loud passages produce different output levels.
 
 **Root direct drive that can actually run.** Root belongs to the module, not to the
 music player, so the player process can never start the root helper. The module

@@ -1,8 +1,8 @@
 # MusicHapticsX 6.1.4 — Xiaomi 10 Cross-Player Log Diagnosis
 
-This note analyses the 2026-11-01 Xiaomi 10 traces from Kugou Music Lite and
-Bilibili supplied by the project user. It distinguishes confirmed log facts from
-items that still require a fresh 6.1.4 trace or physical measurement.
+This report records the 2026-11-01 Xiaomi 10 traces for Kugou Music Lite and
+Bilibili. Log observations are separated from items that require another trace
+or a hardware measurement.
 
 ## Confirmed from the supplied traces
 
@@ -84,8 +84,8 @@ control dimensions than requested amplitude.
 - LRA response, acceleration, and perceived strength require measurement on the
   target Xiaomi 10. The 190 Hz / Q16 profile remains a tuning baseline, not a live
   sensor measurement.
-- The current environment has no Android SDK/NDK or Cargo toolchain; this source
-  archive is not a claim that an APK has been successfully built.
+- These traces do not establish whether the 6.1.4 source produced a successful APK.
+  Later CI runs are separate from the hardware observations recorded here.
 
 ## Recommended next log
 

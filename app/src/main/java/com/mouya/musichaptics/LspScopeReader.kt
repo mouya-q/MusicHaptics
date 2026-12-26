@@ -23,10 +23,11 @@ object LspScopeReader {
 
     internal fun buildCopyScript(destinationPath: String): String {
         val destinationFile = shellQuote(File(destinationPath, DB_NAME).absolutePath)
+        val directories = DB_DIRS.joinToString(" ")
         return """
             set -eu
             source_dir=''
-            for candidate in /data/adb/lspd/config /data/adb/lspd; do
+            for candidate in $directories; do
                 if [ -s "${'$'}candidate/$DB_NAME" ]; then
                     source_dir="${'$'}candidate"
                     break

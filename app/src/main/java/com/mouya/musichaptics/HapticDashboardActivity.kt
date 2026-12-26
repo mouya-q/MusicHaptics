@@ -1027,7 +1027,7 @@ private fun ScopedAppsScreen() {
                     Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Text(stringResource(R.string.scope_not_found), color = textSecondary())
                         scopeError?.let {
-                            Text(it, color = IOSColors.orange, fontSize = 12.sp)
+                            Text(stringResource(R.string.scope_error_prefix, it), color = IOSColors.orange, fontSize = 12.sp)
                         }
                     }
                 }

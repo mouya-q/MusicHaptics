@@ -69,6 +69,7 @@ class MusicHapticsApplication : Application(), XposedServiceHelper.OnServiceList
     override fun onServiceDied(service: XposedService) {
         LsposedScopeState.source.value = LsposedScopeState.Source.UNAVAILABLE
         LsposedScopeState.packages.value = null
+        LsposedScopeState.error.value = "LSPosed service disconnected; refresh to retry the database fallback"
         LspScopeReader.invalidateCache()
     }
 }

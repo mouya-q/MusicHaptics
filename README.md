@@ -46,7 +46,7 @@
 - **起音定位** — 在 21 ms 分析窗口内把攻击点定位到约 1 ms，而非只知道窗口里某处
 - **Root 直驱服务** — 模块进程以 root 常驻一个本机 UDP 接收端，播放器进程不需要 root 也能走直驱；失联后自动重新探测并回退到 Android Vibrator
 - **轻重表达** — 新的“拟真”风格与“轻重对比”滑块：轻、中、重三类打击按设备能力表达（振幅包络、触觉原语，或在无法控制振幅的设备上用脉冲个数和时长），时长随马达的上升/下降时间缩放
-- **应用白名单** — LSPosed 负责注入范围，MusicHapticsX 再通过独立白名单决定实际处理哪些应用
+- **LSPosed 作用域** — 直接读取 LSPosed 实际勾选列表，不再维护第二份白名单；每个应用可按进程覆写参数
 - **LiquidGlass UI** — 设置、应用列表和控制台采用独立 `:liquidglass` 模块，并提供普通半透明降级路径
 - **ARM64 Native** — 发布目标集中于现代 ARM64 Android 设备
 
@@ -171,34 +171,17 @@ VibrateProxy / direct drive
 1. 安装 MusicHapticsX APK
 2. 在 LSPosed 中启用模块
 3. 将需要处理的音乐应用加入 LSPosed scope
-4. 在 MusicHapticsX 中启用对应应用的白名单
-5. 强制停止目标应用并重新打开
-6. 播放音乐并观察控制台日志
-
-正式使用建议保持 `whitelist` 模式，不要使用 `mode=all`
+4. 打开 MusicHapticsX，确认列表来自 LSPosed 服务或配置数据库
+5. 可在应用设置中选择具体进程并单独设置参数
+6. 强制停止目标应用并重新打开
 
 ---
 
 ## 配置
 
-白名单文件：
+应用列表直接读取 LSPosed 服务作用域；旧版服务不可用时从 LSPosed 配置数据库读取。无法读取时不会用推荐列表冒充实际作用域。
 
-```text
-/data/adb/musichaptics/whitelist.conf
-```
-
-示例：
-
-```text
-mode=whitelist
-com.netease.cloudmusic
-com.tencent.qqmusic
-com.spotify.music
-```
-
-`mode=all` 仅用于调试。
-
-运行时配置通过只读 `ContentProvider` 同步到目标进程，Provider 会检查调用方包名、目标包名格式和白名单状态
+运行时配置通过只读 `ContentProvider` 同步到目标进程，Provider 会校验调用方包名与 LSPosed 作用域。配置按“全局 → 应用 → 应用进程”合并，进程级值优先级最高；未覆写的值继续继承上一级。
 
 ---
 
@@ -315,7 +298,7 @@ MusicHapticsX 主体采用 **MIT License**
 - [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) — runtime architecture
 - [`docs/SYNC_AND_TIMING.md`](docs/SYNC_AND_TIMING.md) — 播放时钟同步与起音定位
 - [`docs/ROOT_DIRECT_DRIVE.md`](docs/ROOT_DIRECT_DRIVE.md) — Root 直驱服务
-- [`docs/APP_SCOPE.md`](docs/APP_SCOPE.md) — 应用作用域与白名单
+- [`docs/APP_SCOPE.md`](docs/APP_SCOPE.md) — LSPosed 作用域与进程配置
 - [`docs/HAPTIC_EXPRESSION.md`](docs/HAPTIC_EXPRESSION.md) — 轻重表达与多设备适配
 - [`docs/RELEASE_NOTES_6.3.1.md`](docs/RELEASE_NOTES_6.3.1.md) — 6.3.1 发布说明
 - [`CONTRIBUTING.md`](CONTRIBUTING.md) — contribution guide

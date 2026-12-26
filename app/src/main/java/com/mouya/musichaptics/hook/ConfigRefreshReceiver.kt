@@ -55,7 +55,7 @@ internal class ConfigRefreshReceiver(
         }
 
         /**
-         * Unified dashboard sender: deliver one-by-one to whitelisted packages, no global broadcast.
+         * Unified dashboard sender: deliver one-by-one to packages in the LSPosed scope, no global broadcast.
          * No setPackage(null) / package-less global broadcast.
          */
         fun sendRefresh(context: Context, targetPackages: List<String>) {

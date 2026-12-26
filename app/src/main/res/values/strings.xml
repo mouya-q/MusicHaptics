@@ -6,7 +6,7 @@
     <string name="scope_not_found">无法读取 LSPosed 作用域，请在 LSPosed 中启用模块后重新打开</string>
     <string name="scope_empty">LSPosed 当前没有为本模块勾选应用</string>
     <string name="processing_scope">处理范围</string>
-    <string name="scoped_hint">此处仅覆写该应用；未设置的高级参数继续继承全局配置</string>
+    <string name="scoped_hint">此处可覆写应用或单个进程；进程级未设置项继承应用级配置，应用级未设置项继承全局配置</string>
     <string name="enable_haptic">启用此应用触觉</string>
     <string name="dedicated_intensity">专属强度</string>
     <string name="total_intensity">总强度</string>

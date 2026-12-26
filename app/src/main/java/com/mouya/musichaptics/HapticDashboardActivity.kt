@@ -651,16 +651,10 @@ LaunchedEffect(isMasterSwitchOn, selectedPreset, customAmplitude, customBassBoos
              putFloat("synth_master_gain", synthMasterGain)
          }.apply()
 
-         // P1: Deliver to whitelisted packages only; no global broadcast.
+         // Refresh only packages selected in LSPosed; no package-less broadcast.
          runCatching {
-             val wm = WhitelistManager()
-             val snap = wm.snapshot()
-             val targets = if (snap.mode == WhitelistManager.MODE_ALL) {
-                 LsposedScopeState.packages.value
-                     ?.filter { it != context.packageName && !LsposedScopeState.isFramework(it) }.orEmpty()
-             } else {
-                 snap.packages.toList()
-             }
+             val targets = LsposedScopeState.packages.value
+                 ?.filter { it != context.packageName && !LsposedScopeState.isFramework(it) }.orEmpty()
              ConfigRefreshReceiver.sendRefresh(context, targets)
          }.onFailure { Log.w("HapticDashboard", "refresh broadcast failed", it) }
      }

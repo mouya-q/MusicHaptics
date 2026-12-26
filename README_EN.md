@@ -46,7 +46,7 @@ The goal is not to make the phone vibrate continuously with the music. It is to 
 - **Dynamic haptics** — event intensity affects amplitude, duration and envelope instead of making every beat identical.
 - **Actuator-aware rendering** — device profiles adjust gain, duration, cooldown, band weights and output policy.
 - **Strike-only support** — one-shot nodes such as AW8697 / AW86224 are not incorrectly treated as continuous amplitude interfaces.
-- **Application whitelist** — LSPosed controls injection scope; MusicHapticsX independently controls which injected applications are processed.
+- **LSPosed scope** — the manager scope is the only application admission source; each app process can override its own parameters.
 - **LiquidGlass UI** — settings, app lists and the console use a dedicated `:liquidglass` module with a normal translucent fallback.
 - **Playback-clock sync** — each onset is scheduled for the moment it is actually heard (from `AudioTrack.getTimestamp()`), not for the moment its PCM was analysed; a "Sync compensation" slider trims it globally or per app.
 - **Onset localisation** — the attack is placed within about 1 ms inside the 21 ms analysis window.
@@ -192,34 +192,17 @@ The current source contains named profiles for Xiaomi, Redmi, OnePlus, OPPO, Len
 1. Install the MusicHapticsX APK.
 2. Enable the module in LSPosed.
 3. Add the music applications you want to process to the LSPosed scope.
-4. Enable the same applications in the MusicHapticsX whitelist.
-5. Force-stop the target application and start it again.
-6. Play music and inspect the dashboard / console if needed.
-
-For normal use, keep whitelist mode enabled. `mode=all` is intended for debugging only.
+4. Open MusicHapticsX and confirm the list was read from the LSPosed service or configuration database.
+5. Optionally select an individual app process and set process-specific overrides.
+6. Force-stop the target application and start it again.
 
 ---
 
 ## Configuration
 
-Whitelist file:
+The app list is read from the active LSPosed service scope, or from the LSPosed configuration database when the service API is unavailable. The UI never substitutes a recommended-app list when the real scope cannot be read.
 
-```text
-/data/adb/musichaptics/whitelist.conf
-```
-
-Example:
-
-```text
-mode=whitelist
-com.netease.cloudmusic
-com.tencent.qqmusic
-com.spotify.music
-```
-
-`mode=all` is available for debugging.
-
-Runtime configuration is exposed through a read-only `ContentProvider`. The provider validates the caller package, target package format and whitelist state before exposing configuration and hardware information to an enabled target process.
+Runtime configuration is exposed through a read-only `ContentProvider`. It validates the calling package against the active LSPosed scope and merges settings in this order: global → app → process. A process override wins; unspecified values inherit from the app level, then the global level.
 
 ---
 
@@ -291,7 +274,7 @@ arm64-v8a
 Recommended checks:
 
 1. Verify normal playback with the module disabled.
-2. Enable one player and confirm that only its whitelisted package is processed.
+2. Enable one player and confirm that only applications in the LSPosed scope are processed.
 3. Test silence, vocals, drums and dense electronic music.
 4. Test fast 8th- and 16th-note patterns and make sure impacts do not become motor hum.
 5. Compare multiple device profiles and verify that duration and cooldown actually change.
@@ -337,7 +320,7 @@ Credits:
 - [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) — runtime architecture
 - [`docs/SYNC_AND_TIMING.md`](docs/SYNC_AND_TIMING.md) — playback-clock sync and onset localisation
 - [`docs/ROOT_DIRECT_DRIVE.md`](docs/ROOT_DIRECT_DRIVE.md) — root direct-drive service
-- [`docs/APP_SCOPE.md`](docs/APP_SCOPE.md) — app scope and whitelist
+- [`docs/APP_SCOPE.md`](docs/APP_SCOPE.md) — LSPosed scope and process overrides
 - [`docs/HAPTIC_EXPRESSION.md`](docs/HAPTIC_EXPRESSION.md) — light/heavy expression across devices
 - [`docs/RELEASE_NOTES_6.3.1.md`](docs/RELEASE_NOTES_6.3.1.md) — 6.3.1 release notes
 - [`CONTRIBUTING.md`](CONTRIBUTING.md) — contribution guide

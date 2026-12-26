@@ -148,14 +148,14 @@ if "runtime-livedata" in (ROOT / "app/build.gradle.kts").read_text(encoding="utf
 def comment_cjk(text):
     in_block = False
     for number, line in enumerate(text.splitlines(), 1):
-        # Ignore quoted strings so URLs and UI text are not parsed as comments.
-        code = re.sub(r'"(?:\\\\.|[^"\\\\])*"', '""', line)
+        # Strip quoted strings before checking comment markers.
+        code = re.sub(r'"(?:\\.|[^"\\])*"', '""', line)
         cursor = 0
         while cursor < len(code):
             if in_block:
                 close = code.find("*/", cursor)
                 comment = code[cursor:] if close < 0 else code[cursor:close]
-                if re.search(r"[\\u3400-\\u9fff]", comment):
+                if re.search(r"[\u3400-\u9fff]", comment):
                     return number
                 if close < 0:
                     break
@@ -166,13 +166,13 @@ def comment_cjk(text):
             line_start = code.find("//", cursor)
             block_start = code.find("/*", cursor)
             if line_start >= 0 and (block_start < 0 or line_start < block_start):
-                if re.search(r"[\\u3400-\\u9fff]", code[line_start + 2:]):
+                if re.search(r"[\u3400-\u9fff]", code[line_start + 2:]):
                     return number
                 break
             if block_start >= 0:
                 close = code.find("*/", block_start + 2)
                 comment = code[block_start + 2:] if close < 0 else code[block_start + 2:close]
-                if re.search(r"[\\u3400-\\u9fff]", comment):
+                if re.search(r"[\u3400-\u9fff]", comment):
                     return number
                 if close < 0:
                     in_block = True

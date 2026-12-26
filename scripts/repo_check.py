@@ -146,19 +146,42 @@ if "runtime-livedata" in (ROOT / "app/build.gradle.kts").read_text(encoding="utf
     errors.append("unused runtime-livedata dependency remains")
 
 def comment_cjk(text):
-    block = False
-    for n, line in enumerate(text.splitlines(), 1):
-        if block:
-            if "*/" in line:
-                block=False
-            if re.search(r"[\u3400-\u9fff]", line): return n
-            continue
-        if "/*" in line:
-            block=True
-            if re.search(r"[\u3400-\u9fff]", line.split("/*",1)[1]): return n
-        if "//" in line:
-            if re.search(r"[\u3400-\u9fff]", line.split("//",1)[1]): return n
+    in_block = False
+    for number, line in enumerate(text.splitlines(), 1):
+        # Ignore quoted strings so URLs and UI text are not parsed as comments.
+        code = re.sub(r'"(?:\\\\.|[^"\\\\])*"', '""', line)
+        cursor = 0
+        while cursor < len(code):
+            if in_block:
+                close = code.find("*/", cursor)
+                comment = code[cursor:] if close < 0 else code[cursor:close]
+                if re.search(r"[\\u3400-\\u9fff]", comment):
+                    return number
+                if close < 0:
+                    break
+                in_block = False
+                cursor = close + 2
+                continue
+
+            line_start = code.find("//", cursor)
+            block_start = code.find("/*", cursor)
+            if line_start >= 0 and (block_start < 0 or line_start < block_start):
+                if re.search(r"[\\u3400-\\u9fff]", code[line_start + 2:]):
+                    return number
+                break
+            if block_start >= 0:
+                close = code.find("*/", block_start + 2)
+                comment = code[block_start + 2:] if close < 0 else code[block_start + 2:close]
+                if re.search(r"[\\u3400-\\u9fff]", comment):
+                    return number
+                if close < 0:
+                    in_block = True
+                    break
+                cursor = close + 2
+                continue
+            break
     return None
+
 for path in list(JAVA.rglob("*.kt")) + list(CPP.rglob("*.cpp")) + list(CPP.rglob("*.hpp")) + list(CPP.rglob("*.h")):
     hit = comment_cjk(path.read_text(encoding="utf-8", errors="ignore"))
     if hit: errors.append(f"non-English comment: {path.relative_to(ROOT)}:{hit}")

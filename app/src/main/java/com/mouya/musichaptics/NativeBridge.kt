@@ -5,7 +5,7 @@ import android.util.Log
 import java.nio.ByteBuffer
 
 class NativeBridge {
-    // P1: nativePtr visibility + mutex for hook/engine/release races.
+    // Protect nativePtr across hook, engine and release calls.
     @Volatile private var nativePtr: Long = 0
     private val ptrLock = Any()
 
@@ -439,7 +439,7 @@ fun isDirectDriveAvailable(): Boolean {
             ptr = nativePtr
             nativePtr = 0L
         }
-        // P1: Clear callback before destroying engine to avoid post-destroy callback.
+        // Clear callbacks before destroying the native engine.
         beatTriggerCallback = null
         _rootPipeCb = null
         if (ptr != 0L) {

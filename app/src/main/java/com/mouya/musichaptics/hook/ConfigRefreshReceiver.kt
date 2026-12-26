@@ -61,7 +61,7 @@ internal class ConfigRefreshReceiver(
         fun sendRefresh(context: Context, targetPackages: List<String>) {
             if (targetPackages.isEmpty()) return
             val appId = context.packageName
-            for (pkg in targetPackages.distinct().take(32)) {
+            for (pkg in targetPackages.distinct()) {
                 if (pkg.isBlank() || pkg == appId) continue
                 runCatching {
                     context.sendBroadcast(Intent(ACTION).setPackage(pkg))

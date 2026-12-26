@@ -1,39 +1,44 @@
 package com.mouya.musichaptics.phira
 
-import org.junit.Assert.assertEquals
-import org.junit.Assert.assertNull
-import org.junit.Test
+import android.os.SystemClock
 
-class PhiraPlaybackClockTest {
-    @Test
-    fun pauseFreezesPositionAndResumeContinues() {
-        var now = 1_000L
-        val clock = PhiraPlaybackClock { now }
+/**
+ * Monotonic chart clock driven by the host player's active/inactive transitions.
+ * It pauses without counting menu time and can be reset when a new chart starts.
+ */
+internal class PhiraPlaybackClock(
+    private val nowMs: () -> Long = { SystemClock.elapsedRealtime() }
+) {
+    private var playing = false
+    private var startedAtMs = 0L
+    private var accumulatedMs = 0L
+    private var playbackSession = 0L
 
-        assertNull(clock.positionMs())
-        clock.setPlaying(true)
-        now += 300L
-        assertEquals(300L, clock.positionMs())
-
-        clock.setPlaying(false)
-        now += 5_000L
-        assertNull(clock.positionMs())
-
-        clock.setPlaying(true)
-        now += 125L
-        assertEquals(425L, clock.positionMs())
-        assertEquals(2L, clock.sessionId())
+    @Synchronized
+    fun setPlaying(active: Boolean) {
+        if (playing == active) return
+        val now = nowMs()
+        if (active) {
+            startedAtMs = now
+            playbackSession++
+        } else {
+            accumulatedMs += (now - startedAtMs).coerceAtLeast(0L)
+            startedAtMs = 0L
+        }
+        playing = active
     }
 
-    @Test
-    fun resetKeepsPlaybackStateAndStartsFromZero() {
-        var now = 2_000L
-        val clock = PhiraPlaybackClock { now }
-        clock.setPlaying(true)
-        now += 240L
-        clock.reset()
-        assertEquals(0L, clock.positionMs())
-        now += 60L
-        assertEquals(60L, clock.positionMs())
+    @Synchronized
+    fun positionMs(): Long? =
+        if (playing) accumulatedMs + (nowMs() - startedAtMs).coerceAtLeast(0L) else null
+
+    @Synchronized
+    fun sessionId(): Long = playbackSession
+
+    /** Reset chart position while retaining the current playback state. */
+    @Synchronized
+    fun reset() {
+        accumulatedMs = 0L
+        startedAtMs = if (playing) nowMs() else 0L
     }
 }

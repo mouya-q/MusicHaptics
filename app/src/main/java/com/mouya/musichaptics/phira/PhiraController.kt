@@ -84,12 +84,12 @@ class PhiraController(
     }
 
     private fun hasLocalPlayback(configs: List<AudioPlaybackConfiguration>): Boolean {
-        for (config in configs) {
+        val localConfigs = configs.filter { config ->
             val uid = readInt(config, "getClientUid")
-            if (uid != null && uid >= 0) {
-                if (uid != Process.myUid()) continue
-                return readBoolean(config, "isActive") ?: true
-            }
+            uid != null && uid >= 0 && uid == Process.myUid()
+        }
+        if (localConfigs.isNotEmpty()) {
+            return localConfigs.any { readBoolean(it, "isActive") ?: true }
         }
 
         // Some Android builds anonymize the client UID even for in-process callbacks.

@@ -19,15 +19,7 @@ object RootHardwareProbe {
     data class Result(val rootGranted: Boolean, val profileId: String, val fingerprint: String)
 
     fun probeAndPersist(context: Context): Result {
-        // Build the fingerprint from unprivileged sources first, then enrich it
-        // with root-only details when su is available.
-        //
-        // Ordering matters: the previous version derived the whole fingerprint
-        // from a single `su` invocation, so a refused su left it empty and every
-        // device collapsed to DEFAULT. Device identification is a pure read of
-        // public build properties and must not be hostage to root access --
-        // selecting the wrong actuator profile degrades every device that is not
-        // the one hard-coded path happened to match.
+        // Read public build properties first; Root data supplements them.
         val unprivileged = buildUnprivilegedFingerprint()
         val rootOutput = runRoot(
             "echo boot_hardware=\$(getprop ro.boot.hardware); " +
@@ -38,8 +30,7 @@ object RootHardwareProbe {
                 "echo vibrator_nodes=\$(find /sys/class /sys/devices -type d \\( -iname '*vibrator*' -o -iname '*haptic*' -o -iname '*aw86*' -o -iname '*qpnp*' -o -iname '*leds*' \\) 2>/dev/null | head -16 | tr '\\n' ',')"
         )
         val granted = rootOutput != null
-        // Root details only ever *add* evidence; the profile search runs over the
-        // union so a successful probe can refine the unprivileged guess.
+        // Use both sources when Root access is available.
         val combined = if (rootOutput.isNullOrBlank()) unprivileged else "$unprivileged\n$rootOutput"
         val normalized = combined.lowercase()
         val profileId = profileForFingerprint(normalized)

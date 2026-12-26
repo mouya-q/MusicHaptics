@@ -329,13 +329,7 @@ fun isDirectDriveAvailable(): Boolean {
         return false
     }
 
-    /**
-     * Whether the Rust DSP core linked successfully and is ready to analyse.
-     *
-     * False means the C++ analyser is in use. Reported to the dashboard so a
-     * failed static link shows up as a build problem rather than a silent
-     * behaviour difference.
-     */
+    /** True when the Rust DSP library is linked and ready to analyse audio. */
     fun isRustCoreAvailable(): Boolean {
         val _ptr = snapshotPtr()
         if (_ptr != 0L) {

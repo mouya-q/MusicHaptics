@@ -187,9 +187,7 @@ class VibrateProxyService : Service() {
                     CODE_PERFORM_COMPOSITION -> {
                         val count = data.readInt().coerceIn(0, MAX_COMPOSITION_PRIMITIVES)
                         val parts = ArrayList<Triple<Int, Float, Int>>(count)
-                        // Read the complete bounded parcel before invoking the
-                        // framework, so a rejected primitive still leaves enough
-                        // information to reproduce its timing as a waveform.
+                        // Read all bounded entries before invoking the framework.
                         repeat(count) {
                             val pid = data.readInt()
                             val rawScale = data.readFloat()

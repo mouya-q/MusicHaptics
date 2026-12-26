@@ -44,13 +44,7 @@ class TrackRegistry {
         return state
     }
 
-    /**
-     * Read the track's PCM encoding, falling back to 16-bit.
-     *
-     * getAudioFormat() exists from API 23 so it is safe on minSdk 28, but it is
-     * still wrapped defensively: a ROM-vendored subclass could throw, and a
-     * wrong guess must degrade to the previous behaviour rather than crash.
-     */
+    /** Returns the track PCM encoding, or PCM16 when unavailable. */
     private fun readEncoding(track: AudioTrack): Int = runCatching {
         track.audioFormat
     }.getOrDefault(android.media.AudioFormat.ENCODING_PCM_16BIT)
@@ -58,19 +52,12 @@ class TrackRegistry {
     fun state(track: AudioTrack): TrackState? = states[track]
 
     /**
-     * Sample the audible time of the next frame the track will accept, BEFORE
-     * `write()` runs, and remember it in [TrackState.pendingAudibleNs].
+     * Captures the audible time of the first frame before `write()` enters.
+     * Blocking writes may return after part of the audio has played, so sampling
+     * on return would place the anchor too late.
      *
-     * It has to be sampled on entry. A blocking write of a large block (Kugou
-     * writes 1 s of float PCM) returns only after the whole block was copied into
-     * the track buffer, i.e. after most of it has already been played; computing
-     * the anchor on return puts the block start hundreds of ms in the past and
-     * every onset in it looks late. On entry, the queue depth is what it really
-     * is for the first frame, and the rest follows at the sample rate.
-     *
-     * Audible time of frame F: `ts.nanoTime + (F - ts.framePosition) / rate`.
-     * Implausible results become 0 ("unknown"), which makes the native scheduler
-     * fall back to firing immediately.
+     * Frame time: `ts.nanoTime + (F - ts.framePosition) / rate`.
+     * Missing or implausible timestamps are reported as unknown (0).
      */
     fun anchorBeforeWrite(track: AudioTrack, state: TrackState) {
         state.pendingAudibleNs = 0L
@@ -96,8 +83,7 @@ class TrackRegistry {
 
         val leadNs = audible - nowNs
         if (leadNs < -MAX_PAST_LEAD_NS || leadNs > MAX_FUTURE_LEAD_NS) {
-            // Our frame counter and the track's disagree (flush/stop re-basing, a
-            // restarted track). Re-base on the track's own position.
+            // Rebase after a flush, stop or track restart.
             state.writtenFrames = presentedNow.coerceAtLeast(0L)
             return
         }

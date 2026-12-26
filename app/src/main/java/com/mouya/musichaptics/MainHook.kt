@@ -54,8 +54,8 @@ class MainHook : IXposedHookLoadPackage {
                             val appContext = (param.thisObject as? android.content.Context)?.applicationContext
                                 ?: return@runCatching
                             var engine = coordinator.engine()
-                            repeat(10) {
-                                if (engine != null) return@repeat
+                            for (attempt in 0 until 10) {
+                                if (engine != null) break
                                 Thread.sleep(100L)
                                 engine = coordinator.engine()
                             }

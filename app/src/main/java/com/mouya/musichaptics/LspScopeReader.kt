@@ -11,10 +11,8 @@ import java.util.concurrent.TimeUnit
  * Reads this module's scope straight from LSPosed's configuration database.
  *
  * The libxposed service API (see [LsposedScopeState]) only reaches modules that
- * use the modern API; this module still loads through the legacy `xposed_init`,
- * so the service never binds and the app list used to fall back to a hard-coded
- * list of "recommended" packages. Anything the user ticked in LSPosed that is not
- * on that list (and Phira under another package id) was invisible.
+ * use the modern API. The database path keeps legacy modules on the exact active
+ * scope without substituting a recommended-app list when the real scope is unavailable.
  *
  * The database lives under /data/adb and is root-only, so it is copied into the
  * app cache with `su` and opened there, read-only in effect. Tables used:

@@ -115,8 +115,8 @@ if "private fun AdvancedSettingsSection" not in dash or dash.count("AdvancedSett
     errors.append("advanced controls are not grouped into expandable sections")
 
 
-// The active LSPosed scope replaces the former module-owned whitelist.
-if ("WhitelistManager" in kt_text) errors.append("legacy application whitelist mechanism remains")
+# The active LSPosed scope replaces the former module-owned whitelist.
+if "WhitelistManager" in kt_text: errors.append("legacy application whitelist mechanism remains")
 hook_prefs = (JAVA / "com/mouya/musichaptics/hook/HookConfigPreferences.kt").read_text(encoding="utf-8")
 coordinator = (JAVA / "com/mouya/musichaptics/hook/HookCoordinator.kt").read_text(encoding="utf-8")
 if 'putString("target_process", targetProcess)' not in hook_prefs:

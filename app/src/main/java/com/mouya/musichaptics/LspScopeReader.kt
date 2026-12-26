@@ -117,20 +117,6 @@ object LspScopeReader {
                 null,
                 SQLiteDatabase.OPEN_READWRITE or SQLiteDatabase.NO_LOCALIZED_COLLATORS
             ).use { database ->
-                val enabled = database.rawQuery(
-                    "SELECT enabled FROM modules WHERE module_pkg_name = ?",
-                    arrayOf(context.packageName)
-                ).use { cursor ->
-                    if (cursor.moveToFirst()) cursor.getInt(0) != 0 else null
-                }
-
-                if (enabled == null) {
-                    return fail("This package is not registered as an LSPosed module")
-                }
-                if (!enabled) {
-                    return fail("LSPosed reports this module as disabled")
-                }
-
                 val names = LinkedHashSet<String>()
                 database.rawQuery(
                     "SELECT DISTINCT s.app_pkg_name FROM scope s " +

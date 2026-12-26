@@ -966,6 +966,7 @@ private fun ScopedAppsScreen() {
 
     val scopedPackages by LsposedScopeState.packages
     val scopeSource by LsposedScopeState.source
+    val scopeError by LsposedScopeState.error
     val frameworkLabel = stringResource(R.string.scope_framework_label)
     val frameworkNote = stringResource(R.string.scope_framework_note)
     var scopeRefreshing by remember { mutableStateOf(false) }
@@ -1022,7 +1023,14 @@ private fun ScopedAppsScreen() {
                 }
             }
             if (scopedPackages == null) {
-                item { Text(stringResource(R.string.scope_not_found), color = textSecondary(), modifier = Modifier.padding(20.dp)) }
+                item {
+                    Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(stringResource(R.string.scope_not_found), color = textSecondary())
+                        scopeError?.let {
+                            Text(it, color = IOSColors.orange, fontSize = 12.sp)
+                        }
+                    }
+                }
             } else if (apps.isEmpty()) {
                 item { Text(stringResource(R.string.scope_empty), color = textSecondary(), modifier = Modifier.padding(20.dp)) }
             }

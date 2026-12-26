@@ -3,7 +3,7 @@
     <string name="app_name">MusicHapticsX</string>
     <string name="app_haptics">应用触觉</string>
     <string name="scope_hint">列表直接同步自 LSPosed 作用域；新增或移除应用请在 LSPosed 管理器中操作</string>
-    <string name="scope_not_found">无法读取 LSPosed 作用域，请在 LSPosed 中启用模块后重新打开</string>
+    <string name="scope_not_found">无法读取 LSPosed 作用域</string>
     <string name="scope_empty">LSPosed 当前没有为本模块勾选应用</string>
     <string name="processing_scope">处理范围</string>
     <string name="scoped_hint">此处可覆写应用或单个进程；进程级未设置项继承应用级配置，应用级未设置项继承全局配置</string>

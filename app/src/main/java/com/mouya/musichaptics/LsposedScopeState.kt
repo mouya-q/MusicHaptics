@@ -13,6 +13,7 @@ object LsposedScopeState {
 
     val packages = mutableStateOf<List<String>?>(null)
     val source = mutableStateOf(Source.UNAVAILABLE)
+    val error = mutableStateOf<String?>(null)
 
     fun isFramework(packageName: String): Boolean =
         packageName == "system" || packageName == "android"
@@ -29,9 +30,11 @@ object LsposedScopeState {
                 packages.value = scope.distinct().sorted()
                 source.value = Source.LSPOSED_DB
                 LspScopeReader.cacheScope(scope)
+                error.value = null
             } else if (source.value != Source.SERVICE) {
                 packages.value = null
                 source.value = Source.UNAVAILABLE
+                error.value = LspScopeReader.lastError ?: "Unknown LSPosed scope error"
             }
         } finally {
             refreshing = false
@@ -58,6 +61,7 @@ class MusicHapticsApplication : Application(), XposedServiceHelper.OnServiceList
             LsposedScopeState.packages.value = scope
             LsposedScopeState.source.value = LsposedScopeState.Source.SERVICE
             LspScopeReader.cacheScope(scope)
+            LsposedScopeState.error.value = null
             Log.i("MusicHapticsApplication", "Service API connected; ${scope.size} scoped packages.")
         }
     }

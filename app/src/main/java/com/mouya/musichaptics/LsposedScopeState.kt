@@ -28,7 +28,7 @@ object LsposedScopeState {
             if (scope != null) {
                 packages.value = scope.distinct().sorted()
                 source.value = Source.LSPOSED_DB
-                LspScopeReader.invalidateCache()
+                LspScopeReader.cacheScope(scope)
             } else if (source.value != Source.SERVICE) {
                 packages.value = null
                 source.value = Source.UNAVAILABLE
@@ -57,7 +57,7 @@ class MusicHapticsApplication : Application(), XposedServiceHelper.OnServiceList
         if (scope != null) {
             LsposedScopeState.packages.value = scope
             LsposedScopeState.source.value = LsposedScopeState.Source.SERVICE
-            LspScopeReader.invalidateCache()
+            LspScopeReader.cacheScope(scope)
             Log.i("MusicHapticsApplication", "Service API connected; ${scope.size} scoped packages.")
         }
     }

@@ -34,7 +34,7 @@ class MainHook : IXposedHookLoadPackage {
         Log.i(TAG, "HookCoordinator installed for $pkg/$processName")
 
         if (isPhira(pkg)) {
-            installPhiraController(loader, coordinator)
+            installPhiraController(loader, coordinator, processName)
         }
     }
 
@@ -42,7 +42,7 @@ class MainHook : IXposedHookLoadPackage {
     private fun isPhira(pkg: String): Boolean =
         pkg == PHIRA_PACKAGE || pkg.contains("phira", ignoreCase = true)
 
-    private fun installPhiraController(classLoader: ClassLoader, coordinator: HookCoordinator) {
+    private fun installPhiraController(classLoader: ClassLoader, coordinator: HookCoordinator, processName: String) {
         val started = java.util.concurrent.atomic.AtomicBoolean(false)
         runCatching {
             val applicationClass = XposedHelpers.findClass("android.app.Application", classLoader)

@@ -2,11 +2,10 @@
 <resources>
     <string name="app_name">MusicHapticsX</string>
     <string name="app_haptics">应用触觉</string>
-    <string name="scope_hint">LSPosed 作用域决定注入；应用白名单决定是否处理音频</string>
+    <string name="scope_hint">列表直接同步自 LSPosed 作用域；新增或移除应用请在 LSPosed 管理器中操作</string>
     <string name="scope_not_found">无法读取 LSPosed 作用域，请在 LSPosed 中启用模块后重新打开</string>
     <string name="scope_empty">LSPosed 当前没有为本模块勾选应用</string>
     <string name="processing_scope">处理范围</string>
-    <string name="clear">清空</string>
     <string name="scoped_hint">此处仅覆写该应用；未设置的高级参数继续继承全局配置</string>
     <string name="enable_haptic">启用此应用触觉</string>
     <string name="dedicated_intensity">专属强度</string>
@@ -33,15 +32,13 @@
     <string name="restart_scope_apps">重启作用域 App</string>
     <string name="restart_scope_hint">勾选需要重新注入 Hook 并加载新设置的 App</string>
     <string name="no_scope_apps">未检测到已安装的作用域 App</string>
-    <string name="all_scope">全部作用域</string>
-    <string name="whitelist_only">仅白名单</string>
-    <string name="scope_all_desc">当前作用域内的应用都会处理</string>
-    <string name="scope_whitelist_desc">仅处理已启用的应用 · %1$d 个</string>
     <string name="scope_source_service">作用域来源：LSPosed 服务</string>
     <string name="scope_source_db">作用域来源：LSPosed 数据库（Root）</string>
-    <string name="scope_source_fallback">无法读取 LSPosed 作用域，当前显示推荐列表中已安装的应用，授予 Root 权限后可刷新</string>
+    <string name="scope_source_unavailable">无法读取 LSPosed 作用域，请确认模块已启用并授予 Root 权限</string>
     <string name="scope_refresh">刷新</string>
     <string name="scope_framework_label">系统框架</string>
     <string name="scope_framework_note">无需启用，音频由各应用自身进程播放，模块不会注入系统框架</string>
-    <string name="whitelist_write_failed">保存失败，请确认已授予 Root 权限后重试</string>
+    <string name="scope_process_label">配置作用进程</string>
+    <string name="scope_process_all">全部进程（应用级）</string>
+    <string name="scope_process_hint">进程未单独设置的参数继承应用级配置；应用级未设置时继承全局配置</string>
 </resources>

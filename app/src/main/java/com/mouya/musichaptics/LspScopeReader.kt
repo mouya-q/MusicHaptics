@@ -47,6 +47,13 @@ object LspScopeReader {
         }
     }
 
+    fun cacheScope(packages: Collection<String>) {
+        synchronized(this) {
+            cachedPackages = packages.toSet()
+            cachedAtMs = SystemClock.elapsedRealtime()
+        }
+    }
+
     fun invalidateCache() {
         synchronized(this) {
             cachedPackages = null

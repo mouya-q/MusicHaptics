@@ -2,6 +2,13 @@
 
 Current source version: **6.4.2**
 
+## Repository updates
+
+- The runtime and dashboard now use the active LSPosed scope. The restart selector no longer has a fixed package list.
+- Global, app and process settings are merged in the target process and applied by the haptic engine.
+- The launcher icon uses a centered vector version of the existing ring-and-core mark.
+- README installation and Phira limitations match the current implementation.
+
 ## 6.4.2
 
 ### Real-time ingress, settings and glass rendering

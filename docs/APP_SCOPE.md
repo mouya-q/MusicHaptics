@@ -1,44 +1,40 @@
-# LSPosed Scope and Process Settings
+# LSPosed scope and process settings
 
-MusicHapticsX does not maintain a second application whitelist. LSPosed is the only source of truth for which packages receive the hook.
+The active LSPosed scope controls which applications receive the hook. MusicHapticsX does not keep a second application allowlist.
 
 ## Scope source
 
-The app reads the active scope from:
+The dashboard reads the scope from:
 
-1. The libxposed service API, when it is available and bound.
-2. LSPosed's configuration database under `/data/adb/lspd`, read with Root when the service API is unavailable.
+1. The libxposed service API, when the service is available.
+2. The LSPosed database under `/data/adb/lspd`, copied with Root when the service API is unavailable.
 
-The recommended package array in module metadata is only an LSPosed installation hint. It is never used as a runtime fallback. When neither source can be read, the UI reports the scope as unavailable instead of displaying a misleading app list.
+The recommended package array in module metadata is an installation hint only. It is not used at runtime. If neither source is readable, the dashboard reports the scope as unavailable.
 
-The framework entries `system` and `android` are informational only. MusicHapticsX hooks each target app process, not system_server.
+The `system` and `android` entries are informational. MusicHapticsX hooks target application processes, not `system_server`.
 
-## Configuration precedence
+## Configuration
 
-The provider merges settings in this order:
+The provider merges preferences in this order:
 
 ```text
-global preferences
-    ↓ override
-app preferences
-    ↓ override
-app-process preferences
+Global → App → Process
 ```
 
-The final preference map is passed to the process-local `HapticEngine`. `synchronizeParameters()` refreshes the merged values and updates the Kotlin synthesizer and native DSP/output configuration.
+A process value overrides the app value. An unset process value inherits from the app; an unset app value inherits from the global configuration.
 
-The process selector lists the app's declared application, activity, service, receiver, and provider processes. Process preference storage is keyed by the package and full process name, avoiding collisions between named processes.
+Each hooked process requests its own merged settings. The provider checks the caller package against the requested target package and confirms that the package is present in the active LSPosed scope. Hardware profile and direct-drive details remain available only to the module process.
 
-Unspecified process values inherit from the app-level configuration. Unspecified app values inherit from the global configuration.
+Process settings are stored using the package name and full process name. The selector lists processes declared by the application's application, activity, service, receiver and provider components. It does not discover processes created dynamically at runtime.
 
-## Runtime refresh
+## Refresh
 
-Changes are written to the module's preference store and delivered by package-targeted refresh broadcast. Each injected process receives the broadcast and refreshes its own `HookConfigPreferences` before the next engine parameter synchronization.
+Dashboard changes are persisted by the module and delivered to scoped packages through targeted broadcasts. Each hooked process reloads its configuration and calls `HapticEngine.synchronizeParameters()`.
 
 ## Phira
 
-Phira is detected by the official package id `org.flos.phira` or a package name containing `phira`, allowing package-renamed builds to use the chart adapter. The chart root is resolved from the running application's own files directory.
+The adapter recognises `org.flos.phira` and package names containing `phira`. Chart files are resolved from the running application's private files directory.
 
-Phira uses a Rust/Oboe audio path. The adapter monitors playback activity reported by Android instead of assuming the Java `AudioTrack` hook sees the music stream. The chart clock starts when the player becomes active and freezes while playback is inactive, so preloading and pause time are not counted as song time.
+Phira uses Rust/Oboe for audio. The adapter follows Android playback activity and advances a monotonic chart clock while playback is active. Paused time is excluded.
 
-Android does not expose the exact Oboe media position through the public playback callback. The current clock is a monotonic playback-time estimate: pause/resume is handled, but arbitrary seek operations and non-1.0 playback speed still need a native stream-position hook for sample-accurate alignment.
+Android's public playback callback does not expose the exact Oboe media position. Seeking and playback-speed changes therefore remain approximate until the adapter can read the native stream position.

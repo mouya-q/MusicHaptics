@@ -54,9 +54,8 @@ that by ignoring anchors for 2 s.
 
 ## Not verified
 
-No Android SDK/NDK/Cargo was available when this was written; the Rust unit tests
-have not been run. The localisation numbers come from a NumPy model of the same
-filters. Path-latency defaults and the
-timestamp behaviour across ROMs need on-device checks: read the `[SYNC]` counters
-(fired / late-dropped / untimed) and compare haptic and audio on an accelerometer
-or high-speed capture before trusting the defaults.
+This 6.2.2 note predates the current CI build and test workflow. The localisation
+numbers come from a NumPy model of the same filters, not a device measurement.
+Path-latency defaults and timestamp behaviour still need checks on each ROM:
+compare the `[SYNC]` counters (fired / late-dropped / untimed) with an
+accelerometer trace or high-speed capture.

@@ -7,12 +7,13 @@
 3. Analyse each fresh 1024-sample block once. At 48 kHz this is a ~21.3 ms hop.
 4. Combine per-band positive RMS change with positive FFT spectral flux.
 5. Apply event/style/device cooldown before scheduling an onset.
-6. Sanitise all JNI-facing floating-point parameters before they are published to the native real-time scheduler, and sanitise Rust engine configuration before filter design; NaN/Inf never become actuator or DSP settings. Keep LRA Q in the mechanical quality-factor domain (5..30), consistent with the Kotlin actuator profile.
+6. Reject non-finite JNI and Rust configuration values before DSP or actuator use.
+   Keep LRA Q within the actuator profile range (5..30).
 7. Limit each strike envelope to finish at least 8 ms before the next eligible onset;
    Android `Vibrator` waveform requests replace an earlier effect, so overlapping
    envelopes are not treated as additive layers. Native direct-drive durations are
    rounded down to the scheduler's 5 ms time grid before enforcing the same gap.
-8. Shape the onset envelope, apply the user and style gain once, then apply the device amplitude ceiling.
+8. Shape the onset envelope, apply user/style gain once, then apply the device ceiling.
 9. Preserve zero-amplitude segments as intentional rests on waveform-capable paths.
 
 ## Output bounds

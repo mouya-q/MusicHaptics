@@ -12,13 +12,13 @@ class LspScopeReaderScriptTest {
         assertTrue(script.contains("""if [ -s "$candidate/modules_config.db" ]; then"""))
         assertTrue(script.contains("""cat "$source_file" > "$target_file""""))
         assertTrue(script.contains("chmod 644"))
-        assertFalse(script.contains("""\\"$candidate"""))
+        assertFalse(script.contains("""\"$candidate"""))
     }
 
     @Test
     fun destinationPathIsShellEscaped() {
         val script = LspScopeReader.buildCopyScript("/tmp/cache'scope")
 
-        assertTrue(script.contains("""'/tmp/cache'\\''scope/modules_config.db'"""))
+        assertTrue(script.contains("""'/tmp/cache'\''scope/modules_config.db'"""))
     }
 }

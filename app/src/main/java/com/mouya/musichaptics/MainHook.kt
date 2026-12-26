@@ -46,15 +46,21 @@ class MainHook : IXposedHookLoadPackage {
         val started = java.util.concurrent.atomic.AtomicBoolean(false)
         runCatching {
             val applicationClass = XposedHelpers.findClass("android.app.Application", classLoader)
-            XposedBridge.hookAllMethods(applicationClass, "onCreate", object : XC_MethodHook() {
+            XposedBridge.hookAllMethods(applicationClass, "attach", object : XC_MethodHook() {
                 override fun afterHookedMethod(param: MethodHookParam) {
                     if (!started.compareAndSet(false, true)) return
                     Thread({
                         runCatching {
                             val appContext = (param.thisObject as? android.content.Context)?.applicationContext
                                 ?: return@runCatching
-                            val engine = coordinator.engine() ?: return@runCatching
-                            PhiraController(appContext, engine).start()
+                            var engine = coordinator.engine()
+                            repeat(10) {
+                                if (engine != null) return@repeat
+                                Thread.sleep(100L)
+                                engine = coordinator.engine()
+                            }
+                            val activeEngine = engine ?: return@runCatching
+                            PhiraController(appContext, activeEngine).start()
                             Log.i(TAG, "[Phira] controller active in $processName")
                         }.onFailure { Log.w(TAG, "[Phira] controller init failed: ${it.message}") }
                     }, "MusicHapticsX-Phira").apply {
@@ -64,7 +70,7 @@ class MainHook : IXposedHookLoadPackage {
                 }
             })
         }.onFailure {
-            Log.w(TAG, "[Phira] Application.onCreate hook failed: ${it.message}")
+            Log.w(TAG, "[Phira] Application.attach hook failed: ${it.message}")
         }
     }
 }

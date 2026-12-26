@@ -47,6 +47,7 @@ The goal is not to make the phone vibrate continuously with the music. It is to 
 - **Actuator-aware rendering** — device profiles adjust gain, duration, cooldown, band weights and output policy.
 - **Strike-only support** — one-shot nodes such as AW8697 / AW86224 are not incorrectly treated as continuous amplitude interfaces.
 - **LSPosed scope** — the manager scope is the only application admission source; each app process can override its own parameters.
+- **Phira support** — detects official and package-renamed builds, reads local charts and follows Android playback activity for chart-driven haptics, freezing the timeline while paused.
 - **LiquidGlass UI** — settings, app lists and the console use a dedicated `:liquidglass` module with a normal translucent fallback.
 - **Playback-clock sync** — each onset is scheduled for the moment it is actually heard (from `AudioTrack.getTimestamp()`), not for the moment its PCM was analysed; a "Sync compensation" slider trims it globally or per app.
 - **Onset localisation** — the attack is placed within about 1 ms inside the 21 ms analysis window.

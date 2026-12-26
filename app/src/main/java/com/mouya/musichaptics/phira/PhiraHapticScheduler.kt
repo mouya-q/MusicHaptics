@@ -33,6 +33,8 @@ class PhiraHapticScheduler(
 
     val stats = Stats()
 
+    val isComplete: Boolean get() = cursor >= beats.size
+
     class Stats {
         @Volatile var fired = 0
         @Volatile var skippedLate = 0

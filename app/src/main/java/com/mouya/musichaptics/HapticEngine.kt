@@ -211,7 +211,7 @@ class HapticEngine(
 
     private val vibrateProxy = VibrateProxy(context)
 
-    private val deviceProfile = detectDeviceProfile(
+    internal val deviceProfile = detectDeviceProfile(
         context = context,
         persistedProfileId = prefs.getString(RootHardwareProbe.PREF_PROFILE, null)
     )

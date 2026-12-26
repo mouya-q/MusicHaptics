@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="icon_MusicHaptics.svg" alt="MusicHapticsX" width="120">
+  <img src="app/src/main/res/mipmap-xxxhdpi/ic_launcher.webp" alt="MusicHapticsX" width="120">
 </p>
 
 <h1 align="center">MusicHapticsX</h1>

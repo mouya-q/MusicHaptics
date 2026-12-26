@@ -11,7 +11,7 @@ class LspScopeReaderScriptTest {
 
         assertTrue(script.contains("""if [ -s "$candidate/modules_config.db" ]; then"""))
         assertTrue(script.contains("""cat "$source_file" > "$target_file""""))
-        assertTrue(script.contains("chmod 644"))
+        assertTrue(script.contains("chmod 666"))
         assertFalse(script.contains("""\"$candidate"""))
     }
 

@@ -42,7 +42,7 @@ object LspScopeReader {
                 target_file=$destinationFile${'$'}suffix
                 if [ -f "${'$'}source_file" ]; then
                     cat "${'$'}source_file" > "${'$'}target_file"
-                    chmod 644 "${'$'}target_file"
+                    chmod 666 "${'$'}target_file"
                 fi
             done
             [ -s $destinationFile ]
@@ -115,7 +115,7 @@ object LspScopeReader {
             SQLiteDatabase.openDatabase(
                 db.absolutePath,
                 null,
-                SQLiteDatabase.OPEN_READONLY or SQLiteDatabase.NO_LOCALIZED_COLLATORS
+                SQLiteDatabase.OPEN_READWRITE or SQLiteDatabase.NO_LOCALIZED_COLLATORS
             ).use { database ->
                 val enabled = database.rawQuery(
                     "SELECT enabled FROM modules WHERE module_pkg_name = ?",

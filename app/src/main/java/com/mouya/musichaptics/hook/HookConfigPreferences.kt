@@ -13,6 +13,9 @@ internal class HookConfigPreferences(
     @Volatile
     private var values: Map<String, Any> = emptyMap()
 
+    // Must be initialized before init calls refresh().
+    private val refreshWarned = java.util.concurrent.atomic.AtomicBoolean(false)
+
     init {
         refresh()
     }
@@ -30,9 +33,6 @@ internal class HookConfigPreferences(
             )
         }.getOrNull()
 
-        
-        
-        
         if (bundle == null) {
             if (!refreshWarned.compareAndSet(false, true)) return
             android.util.Log.w(
@@ -57,12 +57,6 @@ internal class HookConfigPreferences(
         values = next
     }
 
-    private val refreshWarned = java.util.concurrent.atomic.AtomicBoolean(false)
-
-    
-    
-    
-    
     override fun getAll(): Map<String, *> = values.toMutableMap()
 
     override fun getString(key: String?, defValue: String?): String? =

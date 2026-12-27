@@ -120,7 +120,7 @@ class HookCoordinator(
             return try {
                 val hookPrefs = HookConfigPreferences(appContext, targetPackage, targetProcess)
                 engineInitState = "creating_engine"
-                Log.i(TAG, "[$targetPackage/$targetProcess] config provider returned \${hookPrefs.getAll().size} keys")
+                Log.i(TAG, "[$targetPackage/$targetProcess] config provider returned ${hookPrefs.getAll().size} keys")
                 val created = HapticEngine(appContext, hookPrefs, targetPackage)
                 engine = created
                 engineInitState = "ready"

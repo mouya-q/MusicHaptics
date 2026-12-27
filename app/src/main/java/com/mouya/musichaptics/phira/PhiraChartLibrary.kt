@@ -29,6 +29,7 @@ object PhiraChartLibrary {
     private val latestOpenedSource = java.util.concurrent.atomic.AtomicReference<File?>(null)
     private val observers = CopyOnWriteArrayList<FileObserver>()
     private val observedDirectories = ConcurrentHashMap.newKeySet<String>()
+    @Volatile private var waitingForFoldersLogged = false
 
     private fun rootCandidates(context: Context): List<File> {
         val external = context.getExternalFilesDir(null)
@@ -91,8 +92,10 @@ object PhiraChartLibrary {
         }
 
         if (additions.isNotEmpty()) {
+            waitingForFoldersLogged = false
             Log.i(TAG, "Watching Phira chart folders: " + additions.joinToString { it.absolutePath })
-        } else if (observers.isEmpty()) {
+        } else if (observers.isEmpty() && !waitingForFoldersLogged) {
+            waitingForFoldersLogged = true
             Log.w(TAG, "Waiting for Phira chart folders under " + candidates.joinToString { it.absolutePath })
         }
     }
@@ -101,6 +104,7 @@ object PhiraChartLibrary {
         observers.forEach { runCatching { it.stopWatching() } }
         observers.clear()
         observedDirectories.clear()
+        waitingForFoldersLogged = false
         latestOpenedSource.set(null)
     }
 

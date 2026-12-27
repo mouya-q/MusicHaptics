@@ -37,6 +37,7 @@ class HookCoordinator(
         private const val PRIORITY_WINDOW_MS = 650L
         private const val MAX_WRITE_LOG_INTERVAL_MS = 5000L
         private const val RELEASE_PAUSE_MS = 800L
+        private const val ENGINE_RETRY_INTERVAL_MS = 2500L
 
         private val installedClassLoaders = Collections.synchronizedMap(WeakHashMap<ClassLoader, Boolean>())
     }
@@ -48,6 +49,10 @@ class HookCoordinator(
     @Volatile private var engine: HapticEngine? = null
     @Volatile private var attachedContext: Context? = null
     private val engineLock = Any()
+    @Volatile private var engineInitState = "not_started"
+    @Volatile private var engineInitError = ""
+    @Volatile private var engineInitAttemptAtMs = 0L
+    @Volatile private var engineInitAttempts = 0
     private var visualizer: Visualizer? = null
     @Volatile private var lastAudioWriteAtMs = 0L
     @Volatile private var lastWriteLogAtMs = 0L
@@ -95,18 +100,50 @@ class HookCoordinator(
         engine?.let { return it }
         synchronized(engineLock) {
             engine?.let { return it }
-            val context = attachedContext ?: contextProvider() ?: return null
+            val context = attachedContext ?: contextProvider()
+            if (context == null) {
+                engineInitState = "waiting_context"
+                return null
+            }
+
+            val now = SystemClock.elapsedRealtime()
+            if (engineInitAttempts > 0 && now - engineInitAttemptAtMs < ENGINE_RETRY_INTERVAL_MS) {
+                return null
+            }
+            engineInitAttemptAtMs = now
+            engineInitAttempts++
+            engineInitState = "creating_preferences"
+            engineInitError = ""
+            val appContext = context.applicationContext ?: context
+            Log.i(TAG, "[$targetPackage/$targetProcess] engine init attempt=$engineInitAttempts")
+
             return try {
-                HapticEngine(context.applicationContext, HookConfigPreferences(context.applicationContext, targetPackage, targetProcess), targetPackage)
-                    .also { engine = it }
+                val hookPrefs = HookConfigPreferences(appContext, targetPackage, targetProcess)
+                engineInitState = "creating_engine"
+                Log.i(TAG, "[$targetPackage/$targetProcess] config provider returned \${hookPrefs.getAll().size} keys")
+                val created = HapticEngine(appContext, hookPrefs, targetPackage)
+                engine = created
+                engineInitState = "ready"
+                engineInitError = ""
+                val message = "[$targetPackage/$targetProcess] HapticEngine ready after attempt=$engineInitAttempts"
+                Log.i(TAG, message)
+                LogBroadcaster.sendLog(appContext, message)
+                created
             } catch (t: Throwable) {
-                Log.e(TAG, "Engine init failed for $targetPackage", t)
+                engineInitState = "failed"
+                engineInitError = (t.javaClass.simpleName + ": " + (t.message ?: "unknown")).take(180)
+                Log.e(TAG, "Engine init failed for $targetPackage/$targetProcess attempt=$engineInitAttempts", t)
+                LogBroadcaster.sendLog(
+                    appContext,
+                    "[$targetPackage] Engine init failed (attempt=$engineInitAttempts): $engineInitError; retrying"
+                )
                 null
             }
         }
     }
 
-    private fun engineOrNull(): HapticEngine? = engine
+    private fun engineOrNull(): HapticEngine? =
+        engine ?: initializeEngine()
 
     
 
@@ -182,7 +219,9 @@ class HookCoordinator(
             if (!playbackIsActive || !thread.isAlive) return@postDelayed
             val now = SystemClock.elapsedRealtime()
             val idle = if (lastAudioWriteAtMs == 0L) -1L else now - lastAudioWriteAtMs
-            val engineState = engineOrNull()?.audioPathSnapshot() ?: "engine=waiting"
+            val engineState = engineOrNull()?.audioPathSnapshot()
+                ?: "engine=waiting state=$engineInitState attempts=$engineInitAttempts " +
+                    "context=${attachedContext != null} error=${engineInitError.ifBlank { "none" }}"
             val message = "[AUDIO-DIAG] pkg=" + targetPackage +
                 " process=" + targetProcess +
                 " playbackActive=true writeHooks=" + writeMethodSummary +
@@ -212,7 +251,7 @@ class HookCoordinator(
         val attached = java.util.concurrent.atomic.AtomicBoolean(false)
 
         fun adopt(context: Context?) {
-            val appContext = context?.applicationContext ?: return
+            val appContext = context?.applicationContext ?: context ?: return
             if (!attached.compareAndSet(false, true)) return
             attachedContext = appContext
             Log.i(TAG, "[$targetPackage] context acquired via ${context!!.javaClass.simpleName}")

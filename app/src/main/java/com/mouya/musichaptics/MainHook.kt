@@ -51,17 +51,24 @@ class MainHook : IXposedHookLoadPackage {
                     if (!started.compareAndSet(false, true)) return
                     Thread({
                         runCatching {
-                            val appContext = (param.thisObject as? android.content.Context)?.applicationContext
+                            val application = param.thisObject as? android.content.Context
                                 ?: return@runCatching
-                            var engine = coordinator.engine()
-                            for (attempt in 0 until 10) {
-                                if (engine != null) break
-                                Thread.sleep(100L)
-                                engine = coordinator.engine()
+                            val appContext = application.applicationContext ?: application
+                            var attempts = 0
+                            var activeEngine: HapticEngine? = null
+                            while (activeEngine == null && !Thread.currentThread().isInterrupted) {
+                                activeEngine = coordinator.engine()
+                                if (activeEngine == null) {
+                                    attempts++
+                                    if (attempts % 20 == 0) {
+                                        Log.w(TAG, "[Phira] waiting for HapticEngine in $processName (attempt=$attempts)")
+                                    }
+                                    Thread.sleep(500L)
+                                }
                             }
-                            val activeEngine = engine ?: return@runCatching
-                            PhiraController(appContext, activeEngine).start()
-                            Log.i(TAG, "[Phira] controller active in $processName")
+                            val readyEngine = activeEngine ?: return@runCatching
+                            PhiraController(appContext, readyEngine).start()
+                            Log.i(TAG, "[Phira] controller active in $processName after attempts=$attempts")
                         }.onFailure { Log.w(TAG, "[Phira] controller init failed: ${it.message}") }
                     }, "MusicHapticsX-Phira").apply {
                         isDaemon = true

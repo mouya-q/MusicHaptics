@@ -229,10 +229,11 @@ class VibrateProxy(private val context: Context) {
             val intent = Intent().apply {
                 component = ComponentName("com.mouya.musichaptics", "com.mouya.musichaptics.VibrateProxyService")
             }
-            context.bindService(intent, connection, Context.BIND_AUTO_CREATE)
-            bound = true
-            Log.i(TAG, "bindService called")
-            true
+            val accepted = context.bindService(intent, connection, Context.BIND_AUTO_CREATE)
+            bound = accepted
+            Log.i(TAG, "bindService accepted=$accepted")
+            if (!accepted) Log.e(TAG, "VibrateProxyService binding was rejected")
+            accepted
         } catch (e: Exception) {
             Log.e(TAG, "bind failed: ${e.message}")
             false

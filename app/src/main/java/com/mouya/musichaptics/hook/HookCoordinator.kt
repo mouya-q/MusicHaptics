@@ -3,10 +3,13 @@ package com.mouya.musichaptics.hook
 import android.app.Application
 import android.content.Context
 import android.media.AudioManager
+import android.media.AudioPlaybackConfiguration
 import android.media.AudioTrack
 import android.media.audiofx.Visualizer
 import android.os.Handler
 import android.os.HandlerThread
+import android.os.Looper
+import android.os.Process
 import android.os.SystemClock
 import android.util.Log
 import com.mouya.musichaptics.HapticEngine
@@ -21,6 +24,7 @@ import java.nio.ByteBuffer
 import java.util.Collections
 import java.util.WeakHashMap
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
 
 class HookCoordinator(
     private val contextProvider: () -> Context?,
@@ -45,9 +49,16 @@ class HookCoordinator(
     @Volatile private var attachedContext: Context? = null
     private val engineLock = Any()
     private var visualizer: Visualizer? = null
-    private var lastAudioWriteAtMs = 0L
-    private var lastWriteLogAtMs = 0L
-    
+    @Volatile private var lastAudioWriteAtMs = 0L
+    @Volatile private var lastWriteLogAtMs = 0L
+    private val writeHookHits = AtomicLong(0L)
+    private val recoveredTrackStates = AtomicLong(0L)
+    @Volatile private var writeMethodSummary = "not scanned"
+    @Volatile private var playbackIsActive = false
+    @Volatile private var playbackManager: AudioManager? = null
+    @Volatile private var playbackCallback: AudioManager.AudioPlaybackCallback? = null
+    private val playbackDiagScheduled = AtomicBoolean(false)
+
     @Volatile private var configRefreshReceiver: ConfigRefreshReceiver? = null
 
     fun install(lpparam: LoadPackageParam) {
@@ -114,6 +125,78 @@ class HookCoordinator(
     }
 
 
+    private fun registerPlaybackDiagnostics(context: Context) {
+        if (playbackCallback != null) return
+        val manager = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return
+        val callback = object : AudioManager.AudioPlaybackCallback() {
+            override fun onPlaybackConfigChanged(configs: MutableList<AudioPlaybackConfiguration>) {
+                val own = configs.filter { clientUid(it) == Process.myUid() }
+                val unknownMedia = configs.any {
+                    val uid = clientUid(it)
+                    (uid == null || uid < 0) && runCatching {
+                        it.audioAttributes.usage == android.media.AudioAttributes.USAGE_MEDIA ||
+                            it.audioAttributes.usage == android.media.AudioAttributes.USAGE_GAME
+                    }.getOrDefault(false)
+                }
+                val active = own.any { isPlaybackActive(it) } || unknownMedia
+                playbackIsActive = active
+                val summary = configs.take(6).joinToString(";") {
+                    val uid = clientUid(it)?.toString() ?: "hidden"
+                    val usage = runCatching { it.audioAttributes.usage }.getOrDefault(-1)
+                    uid + ":" + usage + ":" + isPlaybackActive(it)
+                }
+                val message = "[" + targetPackage + "] playback configs=" + configs.size +
+                    " own=" + own.size + " active=" + active + " detail=" + summary
+                Log.i(TAG, message)
+                LogBroadcaster.sendLog(context, message)
+                if (active) schedulePlaybackDiagnostic(2500L)
+            }
+        }
+        playbackManager = manager
+        playbackCallback = callback
+        runCatching {
+            manager.registerAudioPlaybackCallback(callback, Handler(Looper.getMainLooper()))
+            callback.onPlaybackConfigChanged(manager.activePlaybackConfigurations.toMutableList())
+            Log.i(TAG, "[" + targetPackage + "] AudioPlaybackCallback registered")
+        }.onFailure {
+            playbackCallback = null
+            playbackManager = null
+            Log.w(TAG, "[" + targetPackage + "] AudioPlaybackCallback unavailable: " + it.message)
+        }
+    }
+
+    private fun clientUid(config: AudioPlaybackConfiguration): Int? =
+        runCatching {
+            config.javaClass.getMethod("getClientUid").invoke(config) as? Int
+        }.getOrNull()
+
+    private fun isPlaybackActive(config: AudioPlaybackConfiguration): Boolean =
+        runCatching {
+            config.javaClass.getMethod("isActive").invoke(config) as? Boolean
+        }.getOrNull() ?: true
+
+    private fun schedulePlaybackDiagnostic(delayMs: Long = 8000L) {
+        if (!playbackDiagScheduled.compareAndSet(false, true)) return
+        handler.postDelayed({
+            playbackDiagScheduled.set(false)
+            if (!playbackIsActive || !thread.isAlive) return@postDelayed
+            val now = SystemClock.elapsedRealtime()
+            val idle = if (lastAudioWriteAtMs == 0L) -1L else now - lastAudioWriteAtMs
+            val engineState = engineOrNull()?.audioPathSnapshot() ?: "engine=waiting"
+            val message = "[AUDIO-DIAG] pkg=" + targetPackage +
+                " process=" + targetProcess +
+                " playbackActive=true writeHooks=" + writeMethodSummary +
+                " writeHits=" + writeHookHits.get() +
+                " trackStateRecoveries=" + recoveredTrackStates.get() +
+                " writeIdleMs=" + idle + " " + engineState
+            Log.w(TAG, message)
+            val ctx = attachedContext ?: return@postDelayed
+            LogBroadcaster.sendLog(ctx, message)
+            if (playbackIsActive) schedulePlaybackDiagnostic()
+        }, delayMs)
+    }
+
+
     private fun hookApplicationAttach(classLoader: ClassLoader) {
         val applicationClass = runCatching { XposedHelpers.findClass("android.app.Application", classLoader) }
             .getOrElse { Application::class.java }
@@ -135,6 +218,7 @@ class HookCoordinator(
             Log.i(TAG, "[$targetPackage] context acquired via ${context!!.javaClass.simpleName}")
             LogBroadcaster.flush(appContext)
             registerConfigRefreshWhenPossible()
+            registerPlaybackDiagnostics(appContext)
             handler.post {
                 preloadNative(appContext)
                 initializeEngine()
@@ -222,13 +306,14 @@ class HookCoordinator(
 
     private fun hookWriteMethods(clazz: Class<*>) {
         var hookedCount = 0
+        val hookedSignatures = ArrayList<String>()
         for (method in clazz.declaredMethods) {
             if (method.name != "write" || method.parameterTypes.isEmpty()) continue
             if (!isSupportedWriteSignature(method)) continue
             XposedBridge.hookMethod(method, object : XC_MethodHook() {
                 override fun beforeHookedMethod(param: MethodHookParam) {
                     val track = param.thisObject as? AudioTrack ?: return
-                    val state = tracks.state(track) ?: return
+                    val state = trackState(track) ?: return
                     // Sample the playback clock before write() blocks (see TrackRegistry).
                     runCatching { tracks.anchorBeforeWrite(track, state) }
                     val input = param.args.firstOrNull() as? ByteBuffer ?: run {
@@ -248,10 +333,11 @@ class HookCoordinator(
 
                 override fun afterHookedMethod(param: MethodHookParam) {
                     val track = param.thisObject as? AudioTrack ?: return
-                    val state = tracks.state(track) ?: return
+                    val state = trackState(track) ?: return
                     val result = (param.result as? Int)?.coerceAtLeast(0) ?: 0
                     if (result <= 0) return
 
+                    writeHookHits.incrementAndGet()
                     val now = SystemClock.elapsedRealtime()
                     state.lastPcmAtMs = now
                     state.playing = true
@@ -367,19 +453,32 @@ class HookCoordinator(
                             else -> 0
                         }
                         val durationMs = if (state.sampleRate > 0) acceptedFrames * 1000L / state.sampleRate else 0L
-                        val msg = "[$targetPackage] AudioTrack.write result=$result $resultUnit frames=$acceptedFrames (~${durationMs}ms) input=$inputType sr=${state.sampleRate} ch=${state.channels} enc=${encodingName(state.encoding)}"
+                        val msg = "[$targetPackage] AudioTrack.write result=$result $resultUnit frames=$acceptedFrames (~${durationMs}ms) input=$inputType sr=${state.sampleRate} ch=${state.channels} enc=${encodingName(state.encoding)} hits=${writeHookHits.get()}"
                         Log.i(TAG, msg)
                         LogBroadcaster.queue(msg)
                     }
                 }
             })
             hookedCount++
+            hookedSignatures += method.toGenericString()
         }
-        Log.i(TAG, "[$targetPackage] AudioTrack.write: hooked $hookedCount methods")
+        writeMethodSummary = hookedSignatures.joinToString(" | ").take(320).ifBlank { "none" }
+        Log.i(TAG, "[$targetPackage] AudioTrack.write: hooked $hookedCount methods $writeMethodSummary")
         if (hookedCount == 0) {
             Log.w(TAG, "[$targetPackage] WARNING: no AudioTrack.write methods hooked!")
         }
         LogBroadcaster.queue("[Hook] AudioTrack.write: hooked $hookedCount methods for $targetPackage")
+    }
+
+    private fun trackState(track: AudioTrack): TrackRegistry.TrackState? {
+        tracks.state(track)?.let { return it }
+        return runCatching { tracks.register(track) }
+            .onSuccess {
+                recoveredTrackStates.incrementAndGet()
+                Log.w(TAG, "[$targetPackage] AudioTrack state recovered on first write")
+            }
+            .onFailure { Log.w(TAG, "[$targetPackage] AudioTrack state registration failed: " + it.message) }
+            .getOrNull()
     }
 
     private fun hookLifecycle(clazz: Class<*>) {
@@ -525,6 +624,13 @@ class HookCoordinator(
     internal fun engine(): HapticEngine? = engineOrNull() ?: initializeEngine()
 
     fun shutdown() {
+        playbackCallback?.let { callback ->
+            runCatching { playbackManager?.unregisterAudioPlaybackCallback(callback) }
+        }
+        playbackCallback = null
+        playbackManager = null
+        playbackIsActive = false
+        playbackDiagScheduled.set(false)
         runCatching { visualizer?.enabled = false }
         runCatching { visualizer?.release() }
         visualizer = null

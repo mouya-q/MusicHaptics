@@ -1201,6 +1201,21 @@ class HapticEngine(
         }
     }
 
+    internal fun audioPathSnapshot(): String {
+        return "DSP[loaded=" + nativeBridge.isLoaded +
+            " scheduler=" + nativeSchedulerActive +
+            " master=" + isEngineEnabled.get() +
+            " paused=" + hapticPaused +
+            " accepted=" + audioIngress.acceptedFrames() +
+            " processed=" + audioIngress.processedFrames() +
+            " dropped=" + audioIngress.droppedFrames() +
+            " stale=" + audioIngress.staleDroppedFrames() +
+            " overflow=" + audioIngress.overflowDroppedFrames() +
+            " beats=" + beatLogCounter.get() +
+            " vibrator=" + vibrateProxy.hasVibrator +
+            " proxy=" + vibrateProxy.isProxyActive + "]"
+    }
+
     internal fun markHookAudioArrival(atMs: Long = SystemClock.elapsedRealtime()) {
         pcmFallbackAtMs = atMs
         nativeLastAudioTime = atMs

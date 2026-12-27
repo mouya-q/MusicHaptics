@@ -42,15 +42,25 @@ class VibrateProxyService : Service() {
     }
 
     private fun isCallerAllowed(): Boolean {
-        // Only the module itself or an app in this module's LSPosed scope may drive vibration.
-        // Binder.getCallingUid() resolves to the real caller even when exported=true.
+        val uid = Binder.getCallingUid()
+        if (uid == android.os.Process.myUid()) return true
         return try {
-            val uid = Binder.getCallingUid()
-            if (uid == android.os.Process.myUid()) return true
-            val pm = packageManager
-            val pkgs = pm.getPackagesForUid(uid) ?: return false
-            pkgs.any { it == BuildConfig.APPLICATION_ID || LspScopeReader.contains(this, it) == true }
-        } catch (_: Exception) {
+            val pkgs = packageManager.getPackagesForUid(uid)
+            if (pkgs.isNullOrEmpty()) {
+                Log.w(TAG, "Vibration IPC denied: uid=" + uid + " has no package mapping")
+                return false
+            }
+            val checks = pkgs.associateWith { pkg ->
+                pkg == BuildConfig.APPLICATION_ID || LspScopeReader.contains(this, pkg) == true
+            }
+            val allowed = checks.values.any { it }
+            if (!allowed) {
+                Log.w(TAG, "Vibration IPC denied: uid=" + uid +
+                    " packages=" + checks + " scopeError=" + LspScopeReader.lastError)
+            }
+            allowed
+        } catch (error: Exception) {
+            Log.e(TAG, "Vibration IPC caller validation failed: uid=" + uid, error)
             false
         }
     }

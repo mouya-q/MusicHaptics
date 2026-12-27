@@ -27,9 +27,6 @@ class PhiraController(
     private val playbackClock = PhiraPlaybackClock()
     private val deviceProfile get() = engine.deviceProfile
 
-    private var library: List<PhiraChartLibrary.Entry> = emptyList()
-    private var libraryScanned = false
-
     @Volatile private var currentEntry: PhiraChartLibrary.Entry? = null
     @Volatile private var schedulerSessionId = 0L
     @Volatile private var scanThread: Thread? = null
@@ -41,6 +38,7 @@ class PhiraController(
     fun start() {
         if (running) return
         running = true
+        PhiraChartLibrary.startWatching(context)
         registerPlaybackObserver()
         scanThread = Thread({ scanLoop() }, "PhiraChartMonitor").apply {
             isDaemon = true
@@ -60,6 +58,7 @@ class PhiraController(
         }
         playbackCallback = null
         playbackManager = null
+        PhiraChartLibrary.stopWatching()
         updatePlaybackState(false)
         scanThread?.join(1000)
         scanThread = null
@@ -71,7 +70,12 @@ class PhiraController(
         playbackManager = manager
         val callback = object : AudioManager.AudioPlaybackCallback() {
             override fun onPlaybackConfigChanged(configs: MutableList<AudioPlaybackConfiguration>) {
-                updatePlaybackState(hasLocalPlayback(configs))
+                val active = hasLocalPlayback(configs)
+                Log.i(TAG, "Playback callback: configs=" + configs.size +
+                    " local=" + configs.count { readInt(it, "getClientUid") == Process.myUid() } +
+                    " chart=" + (PhiraChartLibrary.detectActiveChartDir()?.name ?: "none") +
+                    " active=" + active)
+                updatePlaybackState(active)
             }
         }
         playbackCallback = callback
@@ -143,7 +147,7 @@ class PhiraController(
             return
         }
 
-        val entryId = activeDir.name
+        val entryId = runCatching { activeDir.canonicalPath }.getOrDefault(activeDir.absolutePath)
         if (entryId == currentEntry?.id) {
             val currentScheduler = activeScheduler.get()
             if (currentScheduler?.isComplete == true &&
@@ -154,14 +158,7 @@ class PhiraController(
             return
         }
 
-        val entry = if (!libraryScanned) {
-            library = PhiraChartLibrary.scan(PhiraChartLibrary.rootFor(context))
-            libraryScanned = true
-            Log.i(TAG, "Chart library indexed: ${library.size} entries")
-            library.find { it.id == entryId } ?: PhiraChartLibrary.entryOf(activeDir)
-        } else {
-            library.find { it.id == entryId } ?: PhiraChartLibrary.entryOf(activeDir)
-        }
+        val entry = PhiraChartLibrary.entryOf(activeDir, PhiraChartLibrary.cacheFor(context))
 
         if (entry == null) {
             Log.w(TAG, "No chart metadata for active directory ${activeDir.name}")

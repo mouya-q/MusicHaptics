@@ -135,6 +135,7 @@ class PhiraController(
     }
 
     private fun tick() {
+        PhiraChartLibrary.refreshWatching(context)
         val activeDir = PhiraChartLibrary.detectActiveChartDir()
         if (activeDir == null) {
             val old = activeScheduler.getAndSet(null)

@@ -6,6 +6,8 @@ import android.util.Log
 import java.io.File
 import java.io.FileOutputStream
 import java.security.MessageDigest
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.zip.ZipEntry
 import java.util.zip.ZipFile
 
@@ -25,7 +27,8 @@ object PhiraChartLibrary {
     )
 
     private val latestOpenedSource = java.util.concurrent.atomic.AtomicReference<File?>(null)
-    @Volatile private var observers: List<FileObserver> = emptyList()
+    private val observers = CopyOnWriteArrayList<FileObserver>()
+    private val observedDirectories = ConcurrentHashMap.newKeySet<String>()
 
     private fun rootCandidates(context: Context): List<File> {
         val external = context.getExternalFilesDir(null)
@@ -48,21 +51,23 @@ object PhiraChartLibrary {
 
     fun startWatching(context: Context) {
         stopWatching()
-        val candidates = rootCandidates(context)
-        val chartRoots = candidates.map { File(it, "charts") }.filter { it.isDirectory }
-        val roots = if (chartRoots.isNotEmpty()) {
-            chartRoots.flatMap { chartsRoot ->
-                val download = File(chartsRoot, "download")
-                val custom = File(chartsRoot, "custom")
-                listOf(download, custom) + custom.listFiles()?.filter { it.isDirectory }.orEmpty()
-            }
-        } else {
-            Log.w(TAG, "No Phira charts folder found; checked " + candidates.joinToString { it.absolutePath })
-            emptyList()
-        }
+        refreshWatching(context)
+    }
 
-        val active = roots.filter { it.isDirectory }.distinctBy { it.absolutePath }.map { watchedDir ->
-            object : FileObserver(watchedDir.absolutePath, FileObserver.OPEN) {
+    fun refreshWatching(context: Context) {
+        val candidates = rootCandidates(context)
+        val chartRoots = candidates.map { File(it, "charts") }
+        val roots = chartRoots.flatMap { chartsRoot ->
+            val download = File(chartsRoot, "download")
+            val custom = File(chartsRoot, "custom")
+            listOf(download, custom) + custom.listFiles()?.filter { it.isDirectory }.orEmpty()
+        }
+        val additions = roots.filter { it.isDirectory }
+            .distinctBy { it.absolutePath }
+            .filter { observedDirectories.add(it.absolutePath) }
+
+        additions.forEach { watchedDir ->
+            val observer = object : FileObserver(watchedDir.absolutePath, FileObserver.OPEN) {
                 override fun onEvent(event: Int, path: String?) {
                     if ((event and FileObserver.OPEN) == 0 || path.isNullOrBlank()) return
                     val opened = File(watchedDir, path)
@@ -79,15 +84,23 @@ object PhiraChartLibrary {
                         Log.i(TAG, "Phira chart source opened: " + candidate.absolutePath)
                     }
                 }
-            }.apply { startWatching() }
+            }
+            runCatching { observer.startWatching() }
+                .onSuccess { observers += observer }
+                .onFailure { observedDirectories.remove(watchedDir.absolutePath) }
         }
-        observers = active
-        Log.i(TAG, "Watching Phira chart folders: " + active.joinToString { it.absolutePath })
+
+        if (additions.isNotEmpty()) {
+            Log.i(TAG, "Watching Phira chart folders: " + additions.joinToString { it.absolutePath })
+        } else if (observers.isEmpty()) {
+            Log.w(TAG, "Waiting for Phira chart folders under " + candidates.joinToString { it.absolutePath })
+        }
     }
 
     fun stopWatching() {
         observers.forEach { runCatching { it.stopWatching() } }
-        observers = emptyList()
+        observers.clear()
+        observedDirectories.clear()
         latestOpenedSource.set(null)
     }
 

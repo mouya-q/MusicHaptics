@@ -27,19 +27,39 @@ object PhiraChartLibrary {
     private val latestOpenedSource = java.util.concurrent.atomic.AtomicReference<File?>(null)
     @Volatile private var observers: List<FileObserver> = emptyList()
 
+    private fun rootCandidates(context: Context): List<File> {
+        val external = context.getExternalFilesDir(null)
+        return listOfNotNull(
+            File(context.filesDir, "data"),
+            context.filesDir,
+            external?.let { File(it, "data") },
+            external,
+            File(context.applicationInfo.dataDir, "files/data"),
+            File(context.applicationInfo.dataDir, "data")
+        ).distinctBy { it.absolutePath }
+    }
+
     fun rootFor(context: Context): String =
-        File(context.filesDir, "data").absolutePath
+        rootCandidates(context).firstOrNull { File(it, "charts").isDirectory }?.absolutePath
+            ?: rootCandidates(context).first().absolutePath
 
     fun cacheFor(context: Context): File =
         File(context.cacheDir, "phira-chart-cache")
 
     fun startWatching(context: Context) {
         stopWatching()
-        val chartsRoot = File(rootFor(context), "charts")
-        val roots = arrayListOf(File(chartsRoot, "download"), File(chartsRoot, "custom"))
-        roots.addAll(
-            File(chartsRoot, "custom").listFiles()?.filter { it.isDirectory }.orEmpty()
-        )
+        val candidates = rootCandidates(context)
+        val chartRoots = candidates.map { File(it, "charts") }.filter { it.isDirectory }
+        val roots = if (chartRoots.isNotEmpty()) {
+            chartRoots.flatMap { chartsRoot ->
+                val download = File(chartsRoot, "download")
+                val custom = File(chartsRoot, "custom")
+                listOf(download, custom) + custom.listFiles()?.filter { it.isDirectory }.orEmpty()
+            }
+        } else {
+            Log.w(TAG, "No Phira charts folder found; checked " + candidates.joinToString { it.absolutePath })
+            emptyList()
+        }
 
         val active = roots.filter { it.isDirectory }.distinctBy { it.absolutePath }.map { watchedDir ->
             object : FileObserver(watchedDir.absolutePath, FileObserver.OPEN) {
@@ -62,7 +82,7 @@ object PhiraChartLibrary {
             }.apply { startWatching() }
         }
         observers = active
-        Log.i(TAG, "Watching Phira chart folders: " + active.size)
+        Log.i(TAG, "Watching Phira chart folders: " + active.joinToString { it.absolutePath })
     }
 
     fun stopWatching() {
